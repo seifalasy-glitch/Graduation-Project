@@ -24,7 +24,7 @@ info:
       temporary password; on first login the user MUST create a new password
       (USER.must_change_password). Passwords are stored only as a hash (BCrypt).
     - Attendance statuses: PRESENT, LATE and ABSENT. Unmarked = null.
-    - QR code rotates every 15 seconds (backend setting `attendance.qr-rotation-seconds`).
+    - QR code rotates every 30 seconds (backend setting `attendance.qr-rotation-seconds`).
     - The QR window end is stored in ATTENDANCE_SESSION.qr_window_ends_at.
     - Login token lasts 8 hours. No refresh token: after 8 hours the user logs in again.
     - Ticket status: OPEN, IN_PROGRESS, RESOLVED. Ticket decision: ACCEPTED, REJECTED.
@@ -129,6 +129,10 @@ tags:
     description: Read-only log of important actions.
   - name: AI Assistant
     description: Course chatbot (semester 2).
+  - name: Announcements & Emails
+    description: Doctor announcements (in-app + email) and emails to chosen students, sent through one email queue.
+  - name: Notifications
+    description: In-app notifications (the bell).
   - name: Files
 
     description: Download stored files (permission checked).
@@ -1692,7 +1696,7 @@ paths:
       summary: Get the current rotating QR code
       operationId: getAttendanceSessionsBySessionIdQr
       description: |
-        The doctor's screen calls this every 15 seconds (the rotation interval)
+        The doctor's screen calls this every 30 seconds (the rotation interval)
         and draws `token` as a QR image. Only a hash of the token is stored (QR_CHALLENGE).
         Errors: NOT_A_QR_SESSION, WINDOW_CLOSED.
       x-roles: [DOCTOR]
@@ -1871,7 +1875,7 @@ paths:
       summary: Student scans the QR code
       operationId: postAttendanceCheckIn
       description: |
-        The backend checks: the QR token is valid and not expired (15 s), the QR
+        The backend checks: the QR token is valid and not expired (30 s), the QR
         window is open, the student currently belongs to the session's group,
         and was not already marked. For LOCAL_WIFI_QR it also checks the network:
         the student's IP must be inside the room's subnet. If the scan is more than the
@@ -2096,8 +2100,11 @@ paths:
       operationId: postOfferingsByOfferingIdMaterials
       description: |
         Saves the file (FILE_ASSET) and the material record. It stays hidden from
-        students until approved. PDF only, at most 10 MB.
-        Errors: FILE_TOO_LARGE, UNSUPPORTED_FILE_TYPE.
+        students until approved. PDF only, at most 10 MB. kind FAQ cannot be uploaded.
+        AI processing starts right after upload, in the background
+        (aiStatus PENDING -> PROCESSING -> PARSED or FAILED), so the doctor sees
+        the result before approving.
+        Errors: FILE_TOO_LARGE, UNSUPPORTED_FILE_TYPE, VALIDATION_ERROR.
       x-roles: [DOCTOR]
       requestBody:
         required: true
@@ -2127,7 +2134,7 @@ paths:
       tags: [Course Materials]
       summary: Publish a material to students
       operationId: postMaterialsByMaterialIdApprove
-      description: Sets approved_at. Approved materials are also indexed for the AI assistant.
+      description: Sets approved_at. The AI uses a material only when it is approved, aiEnabled and PARSED.
       x-roles: [DOCTOR, ADMIN]
       parameters:
         - {$ref: "#/components/parameters/MaterialId"}
@@ -2146,7 +2153,7 @@ paths:
       tags: [Course Materials]
       summary: Edit a material or switch it in/out of the AI knowledge base
       operationId: patchMaterialsByMaterialId
-      description: "aiEnabled can only be true when aiStatus is PARSED (error AI_NOT_READY). Changes apply to new AI conversations."
+      description: "aiEnabled can only be true when aiStatus is PARSED (error AI_NOT_READY). Changes apply from the next question."
       x-roles: [DOCTOR]
       parameters:
         - {$ref: "#/components/parameters/MaterialId"}
@@ -2976,9 +2983,17 @@ paths:
   /tickets/{ticketId}/resolve:
     post:
       tags: [Tickets]
-      summary: Close the ticket with a decision
+      summary: Close the ticket with a decision or a reply
       operationId: postTicketsByTicketIdResolve
-      description: Sets decision (ACCEPTED or REJECTED), status RESOLVED and resolved_at.
+      description: |
+        Sets status RESOLVED and resolved_at.
+        GENERAL ticket: decision (ACCEPTED or REJECTED) is required; reply is optional.
+        AI_ESCALATION ticket: reply (the doctor's answer) is required; decision is not used.
+        The reply is saved on the ticket, appears in the student's AI chat as a
+        DOCTOR message, and the student is notified (in-app + email queue).
+        addToFaq = true (AI_ESCALATION only): the question + reply are added to the
+        course's FAQ material (created automatically the first time) and the AI can
+        cite them as "Dr. X's answer (FAQ)". Missing decision/reply -> VALIDATION_ERROR.
       x-roles: [DOCTOR, ADMIN]
       parameters:
         - {$ref: "#/components/parameters/TicketId"}
@@ -2993,6 +3008,36 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/Ticket"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /tickets/{ticketId}/faq:
+    patch:
+      tags: [Tickets]
+      summary: Remove or restore this ticket's answer in the course FAQ
+      operationId: patchTicketsByTicketIdFaq
+      description: |
+        Only for RESOLVED AI_ESCALATION tickets with a reply. inFaq = false hides
+        this one Q&A from the AI (a wrong answer); true adds it back (or adds it the
+        first time). Changes apply from the next question. To switch off ALL FAQ
+        answers of a course, use the FAQ material's aiEnabled instead.
+      x-roles: [DOCTOR]
+      parameters:
+        - {$ref: "#/components/parameters/TicketId"}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/TicketFaqRequest"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Ticket"}
+        "404": {$ref: "#/components/responses/NotFound"}
         "409": {$ref: "#/components/responses/Conflict"}
         '401':
           $ref: '#/components/responses/Unauthorized'
@@ -3051,18 +3096,22 @@ paths:
           $ref: '#/components/responses/Unauthorized'
     post:
       tags: [AI Assistant]
-      summary: Start a new chat (optionally about one course)
+      summary: Start a new chat about one course
       operationId: postAiConversations
-      description: If `offeringId` is given, answers use only that course's approved materials. Students must be enrolled.
+      description: |
+        Every chat belongs to one course (course-only assistant). Answers use only
+        that course's approved, AI-enabled materials. Students must be enrolled;
+        doctors must teach the course (else 403).
       x-roles: [STUDENT, DOCTOR]
       requestBody:
-        required: false
+        required: true
         content:
           application/json:
             schema:
               type: object
+              required: [offeringId]
               properties:
-                offeringId: {type: integer, format: int64, nullable: true}
+                offeringId: {type: integer, format: int64}
                 title: {type: string}
       responses:
         "201":
@@ -3070,6 +3119,7 @@ paths:
           content:
             application/json:
               schema: {$ref: "#/components/schemas/AiConversation"}
+        "400": {$ref: "#/components/responses/ValidationError"}
         "403": {$ref: "#/components/responses/Forbidden"}
         '401':
           $ref: '#/components/responses/Unauthorized'
@@ -3094,9 +3144,10 @@ paths:
       summary: "Not resolved: ask the doctor (turns the chat into a ticket)"
       operationId: postAiConversationsByConversationIdEscalate
       description: |
-        Only for a chat tied to one of my courses. Creates a TICKET (source
-        AI_ESCALATION, conversation_id = this chat) for that course's doctors;
-        the doctor can read the chat and its sources. Error: NO_COURSE.
+        Creates a TICKET (source AI_ESCALATION, conversation_id = this chat)
+        for that course's doctors; the doctor can read the chat and its sources.
+        The ticket gets the default category "Course question" automatically.
+        The course's doctors are notified (in-app + email queue).
       x-roles: [STUDENT]
       parameters:
         - {$ref: "#/components/parameters/ConversationId"}
@@ -3112,7 +3163,6 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Ticket"}
         "401": {$ref: "#/components/responses/Unauthorized"}
-        "409": {$ref: "#/components/responses/Conflict"}
 
   /ai/conversations/{conversationId}/messages:
     parameters:
@@ -3159,6 +3209,383 @@ paths:
               schema: {$ref: "#/components/schemas/AiMessage"}
         "429": {$ref: "#/components/responses/TooManyRequests"}
         "503": {$ref: "#/components/responses/ServiceUnavailable"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /ai/compose:
+    post:
+      tags: [AI Assistant]
+      summary: "\"Improve with AI\" on the announcement / email form"
+      operationId: postAiCompose
+      description: |
+        Writes or improves the subject and body from the doctor's instruction.
+        Returns text only: saves nothing and sends nothing. The doctor puts it
+        in the form and saves/sends with the Announcements / Emails endpoints.
+        Names are sent to the model as placeholders ({studentName}, {doctorName})
+        and filled in by the backend. Must teach offeringId (else 403).
+        Errors: AI_UNAVAILABLE, RATE_LIMITED.
+      x-roles: [DOCTOR]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AiComposeRequest"}
+      responses:
+        "200":
+          description: Suggested text
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AiComposeResponse"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
+        "503": {$ref: "#/components/responses/ServiceUnavailable"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # =========================================== ANNOUNCEMENTS & EMAILS
+  # Same flow as Grade Send: create DRAFT -> review/edit -> send (202, the UI
+  # polls GET) -> retry-failed. The AI chat creates the same DRAFT rows
+  # (AiDraft.draftId = announcementId or directEmailId); it never sends.
+  # All emails go through one outbox queue with a daily limit: over the limit
+  # an email is SCHEDULED and sent automatically after the reset.
+  # Sender: the system mailbox, display name "Dr. X via EduSync",
+  # Reply-To = the doctor's own email.
+  /announcements:
+    post:
+      tags: [Announcements & Emails]
+      summary: Create an announcement draft
+      operationId: postAnnouncements
+      description: |
+        Target = the whole course (groupId null) or one group of it.
+        Must teach offeringId (else 403). Nothing is published yet.
+      x-roles: [DOCTOR]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AnnouncementInput"}
+      responses:
+        "201":
+          description: Draft created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Announcement"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /announcements/{announcementId}:
+    parameters:
+      - {$ref: "#/components/parameters/AnnouncementId"}
+    get:
+      tags: [Announcements & Emails]
+      summary: One announcement (doctor sees delivery per student)
+      operationId: getAnnouncementsByAnnouncementId
+      description: |
+        DOCTOR (its author): any status, with deliveries.
+        STUDENT: only SENT announcements of their course/group; deliveries is empty.
+      x-roles: [DOCTOR, STUDENT]
+      responses:
+        "200":
+          description: The announcement
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Announcement"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [Announcements & Emails]
+      summary: Edit a draft
+      operationId: patchAnnouncementsByAnnouncementId
+      description: Only while status is DRAFT (else 409 NOT_DRAFT).
+      x-roles: [DOCTOR]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/AnnouncementUpdate"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Announcement"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /announcements/{announcementId}/send:
+    post:
+      tags: [Announcements & Emails]
+      summary: Publish in the app and email every student in the target
+      operationId: postAnnouncementsByAnnouncementIdSend
+      description: |
+        Status -> SENT, sentAt = now. Students see it in the app at once and get
+        a notification; one email per student is queued (always both, not optional).
+        The UI polls GET /announcements/{announcementId}.
+        Errors: ALREADY_SENT, NOT_DRAFT (cancelled), NOTHING_TO_SEND (no students in the target).
+      x-roles: [DOCTOR]
+      parameters:
+        - {$ref: "#/components/parameters/AnnouncementId"}
+      responses:
+        "202":
+          description: Published; emails are being sent
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Announcement"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /announcements/{announcementId}/cancel:
+    post:
+      tags: [Announcements & Emails]
+      summary: Cancel a draft
+      operationId: postAnnouncementsByAnnouncementIdCancel
+      description: Only while DRAFT (else 409 ALREADY_SENT). Status -> CANCELLED.
+      x-roles: [DOCTOR]
+      parameters:
+        - {$ref: "#/components/parameters/AnnouncementId"}
+      responses:
+        "200":
+          description: Cancelled
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Announcement"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /announcements/{announcementId}/retry-failed:
+    post:
+      tags: [Announcements & Emails]
+      summary: Retry only the failed emails
+      operationId: postAnnouncementsByAnnouncementIdRetryFailed
+      description: Successful emails are never sent twice (unique per announcement + student).
+      x-roles: [DOCTOR]
+      parameters:
+        - {$ref: "#/components/parameters/AnnouncementId"}
+      responses:
+        "202":
+          description: Retry started
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/Announcement"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /offerings/{offeringId}/announcements:
+    get:
+      tags: [Announcements & Emails]
+      summary: Announcements of a course
+      operationId: getOfferingsByOfferingIdAnnouncements
+      description: |
+        DOCTOR (teaches it): all, including own drafts. STUDENT (enrolled):
+        only SENT ones for the whole course or their group. Newest first.
+      x-roles: [DOCTOR, STUDENT]
+      parameters:
+        - {$ref: "#/components/parameters/OfferingId"}
+        - {$ref: "#/components/parameters/Page"}
+        - {$ref: "#/components/parameters/Size"}
+      responses:
+        "200":
+          description: Announcements
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AnnouncementPage"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /me/announcements:
+    get:
+      tags: [Announcements & Emails]
+      summary: My announcements from all my courses (student)
+      operationId: getMeAnnouncements
+      description: SENT announcements for my courses / my groups, newest first.
+      x-roles: [STUDENT]
+      parameters:
+        - {$ref: "#/components/parameters/Page"}
+        - {$ref: "#/components/parameters/Size"}
+      responses:
+        "200":
+          description: Announcements
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/AnnouncementPage"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /direct-emails:
+    post:
+      tags: [Announcements & Emails]
+      summary: Create an email draft to chosen students
+      operationId: postDirectEmails
+      description: |
+        Every enrollmentId must belong to offeringId, and the doctor must teach
+        it (else 403). Nothing is sent yet.
+      x-roles: [DOCTOR]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DirectEmailInput"}
+      responses:
+        "201":
+          description: Draft created
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DirectEmail"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /direct-emails/{directEmailId}:
+    parameters:
+      - {$ref: "#/components/parameters/DirectEmailId"}
+    get:
+      tags: [Announcements & Emails]
+      summary: Review an email / follow its delivery
+      operationId: getDirectEmailsByDirectEmailId
+      x-roles: [DOCTOR]
+      responses:
+        "200":
+          description: The email with one delivery per student
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DirectEmail"}
+        "404": {$ref: "#/components/responses/NotFound"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+    patch:
+      tags: [Announcements & Emails]
+      summary: Edit a draft
+      operationId: patchDirectEmailsByDirectEmailId
+      description: Only while status is DRAFT (else 409 NOT_DRAFT).
+      x-roles: [DOCTOR]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: {$ref: "#/components/schemas/DirectEmailUpdate"}
+      responses:
+        "200":
+          description: Updated
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DirectEmail"}
+        "400": {$ref: "#/components/responses/ValidationError"}
+        "403": {$ref: "#/components/responses/Forbidden"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /direct-emails/{directEmailId}/send:
+    post:
+      tags: [Announcements & Emails]
+      summary: Confirm and send
+      operationId: postDirectEmailsByDirectEmailIdSend
+      description: |
+        Status -> SENT, one email per student is queued; the UI polls
+        GET /direct-emails/{directEmailId}. Errors: ALREADY_SENT, NOT_DRAFT.
+      x-roles: [DOCTOR]
+      parameters:
+        - {$ref: "#/components/parameters/DirectEmailId"}
+      responses:
+        "202":
+          description: Sending started
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DirectEmail"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /direct-emails/{directEmailId}/cancel:
+    post:
+      tags: [Announcements & Emails]
+      summary: Cancel a draft
+      operationId: postDirectEmailsByDirectEmailIdCancel
+      description: Only while DRAFT (else 409 ALREADY_SENT). Status -> CANCELLED.
+      x-roles: [DOCTOR]
+      parameters:
+        - {$ref: "#/components/parameters/DirectEmailId"}
+      responses:
+        "200":
+          description: Cancelled
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DirectEmail"}
+        "409": {$ref: "#/components/responses/Conflict"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /direct-emails/{directEmailId}/retry-failed:
+    post:
+      tags: [Announcements & Emails]
+      summary: Retry only the failed emails
+      operationId: postDirectEmailsByDirectEmailIdRetryFailed
+      description: Successful emails are never sent twice (unique per email + student).
+      x-roles: [DOCTOR]
+      parameters:
+        - {$ref: "#/components/parameters/DirectEmailId"}
+      responses:
+        "202":
+          description: Retry started
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/DirectEmail"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  # ======================================================= NOTIFICATIONS
+  /me/notifications:
+    get:
+      tags: [Notifications]
+      summary: My notifications (the bell)
+      operationId: getMeNotifications
+      description: Newest first. unreadCount is for the badge on the bell.
+      x-roles: [STUDENT, DOCTOR, ADMIN]
+      parameters:
+        - {name: unreadOnly, in: query, required: false, schema: {type: boolean, default: false}}
+        - {$ref: "#/components/parameters/Page"}
+        - {$ref: "#/components/parameters/Size"}
+      responses:
+        "200":
+          description: Notifications
+          content:
+            application/json:
+              schema: {$ref: "#/components/schemas/NotificationPage"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /me/notifications/{notificationId}/read:
+    post:
+      tags: [Notifications]
+      summary: Mark one notification as read
+      operationId: postMeNotificationsByNotificationIdRead
+      x-roles: [STUDENT, DOCTOR, ADMIN]
+      parameters:
+        - {$ref: "#/components/parameters/NotificationId"}
+      responses:
+        "204": {description: Marked as read}
+        "404": {$ref: "#/components/responses/NotFound"}
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+
+  /me/notifications/read-all:
+    post:
+      tags: [Notifications]
+      summary: Mark all my notifications as read
+      operationId: postMeNotificationsReadAll
+      x-roles: [STUDENT, DOCTOR, ADMIN]
+      responses:
+        "204": {description: All marked as read}
         '401':
           $ref: '#/components/responses/Unauthorized'
 
@@ -3230,6 +3657,9 @@ components:
     CategoryId: {name: categoryId, in: path, required: true, schema: {type: integer, format: int64}}
     TicketId: {name: ticketId, in: path, required: true, schema: {type: integer, format: int64}}
     ConversationId: {name: conversationId, in: path, required: true, schema: {type: integer, format: int64}}
+    AnnouncementId: {name: announcementId, in: path, required: true, schema: {type: integer, format: int64}}
+    DirectEmailId: {name: directEmailId, in: path, required: true, schema: {type: integer, format: int64}}
+    NotificationId: {name: notificationId, in: path, required: true, schema: {type: integer, format: int64}}
     RoomId: {name: roomId, in: path, required: true, schema: {type: integer, format: int64}}
     PlanCourseId: {name: planCourseId, in: path, required: true, schema: {type: integer, format: int64}}
     RequestId: {name: requestId, in: path, required: true, schema: {type: integer, format: int64}}
@@ -3793,7 +4223,7 @@ components:
       required: [token, expiresAt]
       properties:
         token: {type: string, description: "Put this text inside the QR image."}
-        expiresAt: {type: string, format: date-time, description: "15 seconds after it was created."}
+        expiresAt: {type: string, format: date-time, description: "30 seconds after it was created."}
 
     RosterEntry:
       type: object
@@ -3959,25 +4389,29 @@ components:
 
     Material:
       type: object
-      required: [materialId, offeringId, title, file]
+      required: [materialId, offeringId, title]
       properties:
         materialId: {type: integer, format: int64}
         offeringId: {type: integer, format: int64}
         lectureNo: {type: integer, nullable: true, description: "Week / lecture number; 0 = course documents."}
         kind: {$ref: "#/components/schemas/MaterialKind"}
         title: {type: string}
-        file: {$ref: "#/components/schemas/FileInfo"}
+        file:
+          allOf: [$ref: "#/components/schemas/FileInfo"]
+          nullable: true
+          description: "null only for kind FAQ (no PDF)."
         uploadedBy: {$ref: "#/components/schemas/DoctorRef"}
         approvedAt: {type: string, format: date-time, nullable: true, description: "null = hidden from students"}
-        aiEnabled: {type: boolean, description: "Include in the AI assistant's knowledge."}
+        aiEnabled: {type: boolean, description: "Include in the AI assistant's knowledge. Turns on automatically when aiStatus becomes PARSED; the doctor can switch it off."}
         aiStatus: {type: string, enum: [PENDING, PROCESSING, PARSED, FAILED]}
-        aiError: {type: string, nullable: true, example: "Scanned image - no text layer"}
+        aiError: {type: string, nullable: true, example: "Scanned file - no text. Please upload the PDF exported from PowerPoint."}
         chunkCount: {type: integer, example: 45}
         indexedAt: {type: string, format: date-time, nullable: true}
 
     MaterialKind:
       type: string
-      enum: [LECTURE, SYLLABUS, READING]
+      description: "FAQ = one per course, created by the system from doctors' ticket replies (addToFaq); never uploaded, no file."
+      enum: [LECTURE, SYLLABUS, READING, FAQ]
 
     MaterialUpdate:
       type: object
@@ -4207,7 +4641,8 @@ components:
         sentAt: {type: string, format: date-time, nullable: true}
         sentCount: {type: integer}
         failedCount: {type: integer}
-        pendingCount: {type: integer}
+        pendingCount: {type: integer, description: "QUEUED + SCHEDULED."}
+        scheduledCount: {type: integer, description: "Over today's email limit; sent automatically after the reset."}
         emails:
           type: array
           items: {$ref: "#/components/schemas/GradeEmail"}
@@ -4221,10 +4656,190 @@ components:
         student: {$ref: "#/components/schemas/StudentRef"}
         emailSnapshot: {type: string, format: email}
         contentSnapshot: {type: string, description: "The exact text that is/was sent."}
-        state: {type: string, enum: [DRAFT, QUEUED, SENT, FAILED]}
+        state: {$ref: "#/components/schemas/EmailState"}
+        scheduledFor: {type: string, format: date-time, nullable: true, description: "Only when SCHEDULED."}
         attempts: {type: integer}
         error: {type: string, nullable: true}
         sentAt: {type: string, format: date-time, nullable: true}
+
+    EmailState:
+      type: string
+      description: |
+        DRAFT = not confirmed yet. QUEUED = waiting in the email queue.
+        SCHEDULED = over today's email limit, sent automatically after the reset.
+        SENT = delivered to the mail server. FAILED = gave up after retries (use retry-failed).
+      enum: [DRAFT, QUEUED, SCHEDULED, SENT, FAILED]
+
+    # ---------------------------------------------- announcements & emails
+    OutgoingStatus:
+      type: string
+      description: "DRAFT = can be edited. SENT = confirmed by the doctor (emails may still be queued). CANCELLED = never sent."
+      enum: [DRAFT, SENT, CANCELLED]
+
+    EmailDelivery:
+      type: object
+      description: One email to one student (announcements and direct emails).
+      required: [deliveryId, student, state]
+      properties:
+        deliveryId: {type: integer, format: int64}
+        student: {$ref: "#/components/schemas/StudentRef"}
+        emailSnapshot: {type: string, format: email, nullable: true, description: "Set when queued."}
+        state: {$ref: "#/components/schemas/EmailState"}
+        scheduledFor: {type: string, format: date-time, nullable: true}
+        attempts: {type: integer}
+        error: {type: string, nullable: true}
+        sentAt: {type: string, format: date-time, nullable: true}
+
+    DeliveryCounts:
+      type: object
+      required: [recipientCount, sentCount, queuedCount, scheduledCount, failedCount]
+      properties:
+        recipientCount: {type: integer}
+        sentCount: {type: integer}
+        queuedCount: {type: integer}
+        scheduledCount: {type: integer}
+        failedCount: {type: integer}
+
+    AnnouncementInput:
+      type: object
+      required: [offeringId, title, body]
+      properties:
+        offeringId: {type: integer, format: int64}
+        groupId: {type: integer, format: int64, nullable: true, description: "null = the whole course; else a group of this offering."}
+        title: {type: string, minLength: 3, maxLength: 150, example: "Lecture 5 moved to Sunday"}
+        body: {type: string, minLength: 3, maxLength: 5000}
+
+    AnnouncementUpdate:
+      type: object
+      properties:
+        groupId: {type: integer, format: int64, nullable: true}
+        title: {type: string, minLength: 3, maxLength: 150}
+        body: {type: string, minLength: 3, maxLength: 5000}
+
+    Announcement:
+      type: object
+      required: [announcementId, offeringId, courseCode, title, body, status, createdAt]
+      properties:
+        announcementId: {type: integer, format: int64}
+        offeringId: {type: integer, format: int64}
+        courseCode: {type: string}
+        groupId: {type: integer, format: int64, nullable: true}
+        groupName: {type: string, nullable: true}
+        doctor: {$ref: "#/components/schemas/DoctorRef"}
+        title: {type: string}
+        body: {type: string}
+        status: {$ref: "#/components/schemas/OutgoingStatus"}
+        createdByAi: {type: boolean, description: "true = drafted from the AI chat."}
+        createdAt: {type: string, format: date-time}
+        sentAt: {type: string, format: date-time, nullable: true}
+        counts:
+          type: object
+          allOf: [$ref: "#/components/schemas/DeliveryCounts"]
+          nullable: true
+          description: "Doctor only; null for students."
+        deliveries:
+          type: array
+          description: "Doctor only, on GET one; empty in lists and for students."
+          items: {$ref: "#/components/schemas/EmailDelivery"}
+
+    AnnouncementPage:
+      type: object
+      required: [items, page]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Announcement"}
+        page: {$ref: "#/components/schemas/PageMeta"}
+
+    DirectEmailInput:
+      type: object
+      required: [offeringId, enrollmentIds, subject, body]
+      properties:
+        offeringId: {type: integer, format: int64}
+        enrollmentIds:
+          type: array
+          minItems: 1
+          items: {type: integer, format: int64}
+        subject: {type: string, minLength: 3, maxLength: 150}
+        body: {type: string, minLength: 3, maxLength: 5000}
+
+    DirectEmailUpdate:
+      type: object
+      properties:
+        enrollmentIds:
+          type: array
+          minItems: 1
+          items: {type: integer, format: int64}
+        subject: {type: string, minLength: 3, maxLength: 150}
+        body: {type: string, minLength: 3, maxLength: 5000}
+
+    DirectEmail:
+      type: object
+      required: [directEmailId, offeringId, subject, body, status, createdAt, deliveries]
+      properties:
+        directEmailId: {type: integer, format: int64}
+        offeringId: {type: integer, format: int64}
+        courseCode: {type: string}
+        doctor: {$ref: "#/components/schemas/DoctorRef"}
+        subject: {type: string}
+        body: {type: string}
+        status: {$ref: "#/components/schemas/OutgoingStatus"}
+        createdByAi: {type: boolean}
+        createdAt: {type: string, format: date-time}
+        sentAt: {type: string, format: date-time, nullable: true}
+        counts: {$ref: "#/components/schemas/DeliveryCounts"}
+        deliveries:
+          type: array
+          description: "One per recipient (state DRAFT before sending)."
+          items: {$ref: "#/components/schemas/EmailDelivery"}
+
+    AiComposeRequest:
+      type: object
+      required: [kind, offeringId, instruction]
+      properties:
+        kind: {type: string, enum: [EMAIL, ANNOUNCEMENT]}
+        offeringId: {type: integer, format: int64}
+        instruction: {type: string, minLength: 3, maxLength: 1000, example: "Tell them the quiz is moved to tomorrow, keep it short and polite"}
+        subject: {type: string, nullable: true, description: "Current text to improve (optional)."}
+        body: {type: string, nullable: true, description: "Current text to improve (optional)."}
+
+    AiComposeResponse:
+      type: object
+      required: [subject, body]
+      properties:
+        subject: {type: string}
+        body: {type: string}
+
+    # ------------------------------------------------------- notifications
+    NotificationType:
+      type: string
+      description: |
+        ANNOUNCEMENT = new announcement in my course (student).
+        TICKET_NEW = new ticket / AI escalation in a course I teach (doctor).
+        TICKET_RESOLVED = my ticket was answered or closed (student).
+      enum: [ANNOUNCEMENT, TICKET_NEW, TICKET_RESOLVED]
+
+    Notification:
+      type: object
+      required: [notificationId, type, title, createdAt]
+      properties:
+        notificationId: {type: integer, format: int64}
+        type: {$ref: "#/components/schemas/NotificationType"}
+        title: {type: string, example: "New announcement in CS403"}
+        body: {type: string, nullable: true, description: "Short preview."}
+        link: {type: string, nullable: true, description: "App path to open, e.g. /tickets/42.", example: "/tickets/42"}
+        createdAt: {type: string, format: date-time}
+        readAt: {type: string, format: date-time, nullable: true, description: "null = unread."}
+
+    NotificationPage:
+      type: object
+      required: [items, page, unreadCount]
+      properties:
+        items:
+          type: array
+          items: {$ref: "#/components/schemas/Notification"}
+        page: {$ref: "#/components/schemas/PageMeta"}
+        unreadCount: {type: integer}
 
     # ------------------------------------------------------ control export
     ControlExport:
@@ -4277,9 +4892,17 @@ components:
 
     ResolveTicketRequest:
       type: object
-      required: [decision]
+      description: "GENERAL ticket: decision required. AI_ESCALATION ticket: reply required."
       properties:
         decision: {$ref: "#/components/schemas/TicketDecision"}
+        reply: {type: string, minLength: 2, maxLength: 4000, description: "The doctor's answer to the student."}
+        addToFaq: {type: boolean, default: false, description: "AI_ESCALATION only: add this Q&A to the course FAQ."}
+
+    TicketFaqRequest:
+      type: object
+      required: [inFaq]
+      properties:
+        inFaq: {type: boolean}
 
     Ticket:
       type: object
@@ -4303,6 +4926,9 @@ components:
           type: string
           allOf: [$ref: "#/components/schemas/TicketDecision"]
           nullable: true
+        reply: {type: string, nullable: true, description: "The doctor's answer (always set for resolved AI_ESCALATION tickets)."}
+        repliedAt: {type: string, format: date-time, nullable: true}
+        inFaq: {type: boolean, description: "true = this Q&A is in the course FAQ and the AI can use it."}
         createdAt: {type: string, format: date-time}
         resolvedAt: {type: string, format: date-time, nullable: true}
 
@@ -4540,10 +5166,10 @@ components:
     # ------------------------------------------------------------------ AI
     AiConversation:
       type: object
-      required: [conversationId, createdAt]
+      required: [conversationId, offeringId, createdAt]
       properties:
         conversationId: {type: integer, format: int64}
-        offeringId: {type: integer, format: int64, nullable: true}
+        offeringId: {type: integer, format: int64}
         title: {type: string, nullable: true}
         createdAt: {type: string, format: date-time}
         updatedAt: {type: string, format: date-time}
@@ -4553,13 +5179,86 @@ components:
       required: [messageId, sender, content, createdAt]
       properties:
         messageId: {type: integer, format: int64}
-        sender: {type: string, enum: [USER, ASSISTANT]}
+        sender:
+          type: string
+          description: "DOCTOR = the doctor's reply to an escalated chat (Ask the doctor), shown inside the chat."
+          enum: [USER, ASSISTANT, DOCTOR]
+        doctor:
+          allOf: [$ref: "#/components/schemas/DoctorRef"]
+          nullable: true
+          description: "Who replied; only on DOCTOR messages."
+        answerType:
+          allOf: [$ref: "#/components/schemas/AiAnswerType"]
+          nullable: true
+          description: "Only on ASSISTANT messages; tells the frontend which bubble to draw."
         content: {type: string}
         createdAt: {type: string, format: date-time}
         citations:
           type: array
           description: Where the answer came from (only on ASSISTANT messages).
           items: {$ref: "#/components/schemas/AiCitation"}
+        data:
+          allOf: [$ref: "#/components/schemas/AiDataTable"]
+          nullable: true
+          description: "Only when answerType = DATA."
+        draft:
+          allOf: [$ref: "#/components/schemas/AiDraft"]
+          nullable: true
+          description: "Only when answerType = DRAFT."
+
+    AiAnswerType:
+      type: string
+      description: |
+        COURSE = answer from the course materials, with citations.
+        NOT_FOUND = on topic but not in the materials (show Ask the doctor).
+        OFF_TOPIC = not about this course (Gemini is not called).
+        SMALL_TALK = greeting / thanks (fixed reply, Gemini is not called).
+        DATA = answer from a read-only data tool (grades, attendance), see `data`.
+        DRAFT = email or announcement draft for the doctor to review, see `draft`.
+      enum: [COURSE, NOT_FOUND, OFF_TOPIC, SMALL_TALK, DATA, DRAFT]
+
+    AiDataTable:
+      type: object
+      required: [columns, rows]
+      properties:
+        columns:
+          type: array
+          items: {type: string}
+          example: [Student, ID, Total]
+        rows:
+          type: array
+          items:
+            type: array
+            items: {type: string}
+          example: [[Mohamed Ali, "32345", "34"]]
+
+    AiDraft:
+      type: object
+      description: |
+        Written by the AI, never sent by it. The doctor edits it and sends or
+        cancels it with the Announcements & Emails endpoints:
+        kind ANNOUNCEMENT -> /announcements/{draftId}/...,
+        kind EMAIL -> /direct-emails/{draftId}/...
+      required: [draftId, kind, subject, body, status]
+      properties:
+        draftId: {type: integer, format: int64, description: "= announcementId or directEmailId, depending on kind."}
+        kind: {type: string, enum: [EMAIL, ANNOUNCEMENT]}
+        recipients:
+          type: array
+          description: "EMAIL only: the student(s) it goes to."
+          items: {$ref: "#/components/schemas/StudentRef"}
+        target:
+          type: object
+          nullable: true
+          description: "ANNOUNCEMENT only."
+          required: [offeringId, recipientCount]
+          properties:
+            offeringId: {type: integer, format: int64}
+            groupId: {type: integer, format: int64, nullable: true, description: "null = the whole course."}
+            recipientCount: {type: integer, example: 120}
+        subject: {type: string}
+        body: {type: string}
+        status: {$ref: "#/components/schemas/OutgoingStatus"}
 
     AiCitation:
       type: object
