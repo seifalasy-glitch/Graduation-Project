@@ -56,7 +56,7 @@ public class AttendanceSessionService {
             CurrentUserService currentUser,
             ResetTokenService tokens,
             AttendanceWarningService warnings,
-            @Value("${attendance.qr-rotation-seconds:15}") int qrRotationSeconds
+            @Value("${attendance.qr-rotation-seconds:30}") int qrRotationSeconds
     ) {
         this.queries = queries;
         this.currentUser = currentUser;
@@ -145,7 +145,7 @@ public class AttendanceSessionService {
 
     // ================================================================ QR
 
-    /** A new code every call (the screen calls every 15 s). Only its hash is saved. */
+    /** A new code every call (the screen calls every 30 s, attendance.qr-rotation-seconds). Only its hash is saved. */
     @Transactional
     public QrChallengeResponse newQr(long sessionId) {
         SessionRow session = queries.findSession(sessionId).orElseThrow(AttendanceErrors::sessionNotFound);

@@ -1876,7 +1876,8 @@ paths:
       operationId: postAttendanceCheckIn
       description: |
         The backend checks: the QR token is valid and not expired (30 s), the QR
-        window is open, the student currently belongs to the session's group,
+        window is open, the student is on the session's roster (a member of the
+        session's group when the session started, and not withdrawn),
         and was not already marked. For LOCAL_WIFI_QR it also checks the network:
         the student's IP must be inside the room's subnet. If the scan is more than the
         session's lateAfterMinutes after the start, the status is LATE, else PRESENT.
@@ -2174,13 +2175,18 @@ paths:
       tags: [Course Materials]
       summary: Remove a material
       operationId: deleteMaterialsByMaterialId
-      description: Soft delete (FILE_ASSET.deleted_at). The AI stops using its content.
+      description: |
+        Soft delete (FILE_ASSET.deleted_at). The AI stops using its content.
+        The course FAQ (kind FAQ) has no file and is never deleted: switch it off with
+        PATCH /materials/{materialId} {"aiEnabled": false} instead.
+        Errors: MATERIAL_NOT_FOUND (404), FAQ_NOT_DELETABLE (409, kind FAQ).
       x-roles: [DOCTOR, ADMIN]
       parameters:
         - {$ref: "#/components/parameters/MaterialId"}
       responses:
         "204": {description: "Removed"}
         "404": {$ref: "#/components/responses/NotFound"}
+        "409": {$ref: "#/components/responses/Conflict"}
         '401':
           $ref: '#/components/responses/Unauthorized'
 
@@ -3148,6 +3154,9 @@ paths:
         for that course's doctors; the doctor can read the chat and its sources.
         The ticket gets the default category "Course question" automatically.
         The course's doctors are notified (in-app + email queue).
+        Limit: 3 escalations per student per day (backend setting, all courses together);
+        the 4th gets 429 RATE_LIMITED with a friendly message.
+        Errors: RATE_LIMITED (429).
       x-roles: [STUDENT]
       parameters:
         - {$ref: "#/components/parameters/ConversationId"}
@@ -3163,6 +3172,7 @@ paths:
             application/json:
               schema: {$ref: "#/components/schemas/Ticket"}
         "401": {$ref: "#/components/responses/Unauthorized"}
+        "429": {$ref: "#/components/responses/TooManyRequests"}
 
   /ai/conversations/{conversationId}/messages:
     parameters:

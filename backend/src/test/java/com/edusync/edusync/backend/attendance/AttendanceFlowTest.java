@@ -130,6 +130,24 @@ class AttendanceFlowTest {
     }
 
     @Test
+    void qrCode_isValidFor30Seconds() throws Exception {
+        long session = openQr("INTERNET_QR", null, null);
+        java.time.Instant before = java.time.Instant.now();
+        String json = mvc.perform(get("/api/attendance/sessions/" + session + "/qr").with(user(D1).roles("DOCTOR")))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        java.time.Instant expiresAt = java.time.Instant.parse(JsonPath.read(json, "$.expiresAt"));
+
+        // contract: expiresAt = 30 seconds after the code was made
+        long seconds = java.time.Duration.between(before, expiresAt).getSeconds();
+        org.junit.jupiter.api.Assertions.assertTrue(seconds >= 29 && seconds <= 31, "code valid for " + seconds + " s");
+
+        // a code that is 20 s old (too old under the former 15 s rule) still works
+        String token = JsonPath.read(json, "$.token");
+        jdbc.update("UPDATE qr_challenge SET expires_at = expires_at - INTERVAL '20 seconds' WHERE session_id = ?", session);
+        checkIn(S1, token, "1.2.3.4").andExpect(status().isOk());
+    }
+
+    @Test
     void checkIn_afterLateMinutes_isLate() throws Exception {
         long session = openQr("INTERNET_QR", null, 0);                 // late right after the start
         checkIn(S1, qr(session), "1.2.3.4").andExpect(jsonPath("$.status").value("LATE"));

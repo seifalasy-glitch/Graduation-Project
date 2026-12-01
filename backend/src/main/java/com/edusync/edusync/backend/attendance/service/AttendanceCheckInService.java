@@ -16,7 +16,7 @@ import java.time.LocalDateTime;
  * POST /attendance/check-in: a student scans the QR on the doctor's screen.
  *
  * Checks, in this order (first failure wins):
- *  1. the code exists and is not older than 15 s ............ else QR_EXPIRED (409)
+ *  1. the code exists and is not older than 30 s ............ else QR_EXPIRED (409)
  *  2. the session's QR window is still open .................. else WINDOW_CLOSED (409)
  *  3. the student is on the session's roster (not withdrawn) . else NOT_IN_GROUP (403)
  *  4. LOCAL_WIFI_QR only: the student's IP is in the room subnet else NETWORK_NOT_ALLOWED (403)
