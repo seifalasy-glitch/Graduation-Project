@@ -1,6 +1,13 @@
-import axios from "axios";
 import { Role, User, UserRole } from "./types";
+import {
+  changePassword,
+  errorText,
+  login,
+  toUser,
+  updateAdminUser,
+} from "./backendApi";
 
+// Mock data (json-server). Every screen except Auth and Admin > Users still uses it.
 export const API_URL = "http://localhost:3001";
 
 export type UserRow = Omit<User, "role">;
@@ -15,56 +22,57 @@ export function addRole(row: UserRow, roles: UserRole[]) {
   return user;
 }
 
-async function withRole(row: UserRow) {
-  const response = await axios.get<UserRole[]>(`${API_URL}/user_roles`, {
-    params: { user_id: row.id },
-  });
-  return addRole(row, response.data);
+// Login, passwords and the logged-in user now go to the real backend (backendApi.ts).
+// Errors are thrown as an Error with a sentence that can be shown on screen.
+
+export async function loginRequest(email: string, password: string) {
+  try {
+    return await login(email, password);
+  } catch (err) {
+    throw new Error(errorText(err));
+  }
 }
 
-export async function loginRequest(idOrEmail: string, password: string) {
-  const byEmail = await axios.get<UserRow[]>(`${API_URL}/users`, {
-    params: { email: idOrEmail, password: password },
-  });
-  if (byEmail.data.length > 0) {
-    return withRole(byEmail.data[0]);
+export async function setFirstPassword(
+  user: User,
+  currentPassword: string,
+  newPassword: string,
+) {
+  try {
+    return await changePassword(currentPassword, newPassword, user.id);
+  } catch (err) {
+    throw new Error(errorText(err));
   }
-  const byId = await axios.get<UserRow[]>(`${API_URL}/users`, {
-    params: { university_id: idOrEmail, password: password },
-  });
-  if (byId.data.length === 0) {
-    throw new Error("Invalid credentials. Please try again.");
-  }
-  return withRole(byId.data[0]);
-}
-
-export async function setFirstPassword(userId: number, newPassword: string) {
-  const response = await axios.patch<UserRow>(`${API_URL}/users/${userId}`, {
-    password: newPassword,
-    must_change_password: false,
-  });
-  return withRole(response.data);
 }
 
 export async function changePasswordRequest(
-  userId: number,
+  user: User,
   oldPassword: string,
   newPassword: string,
 ) {
-  const response = await axios.get<UserRow>(`${API_URL}/users/${userId}`);
-  if (response.data.password !== oldPassword) {
-    throw new Error("Current password is wrong");
+  try {
+    return await changePassword(oldPassword, newPassword, user.id);
+  } catch (err) {
+    throw new Error(errorText(err));
   }
-  const updated = await axios.patch<UserRow>(`${API_URL}/users/${userId}`, {
-    password: newPassword,
-  });
-  return withRole(updated.data);
 }
 
-export async function updateUser(userId: number, changes: Partial<UserRow>) {
-  const response = await axios.patch<UserRow>(
-    `${API_URL}/users/${userId}`,
-    changes,
-  );
-  return withRole(response.data);
+// The API contract has no "edit my own profile" endpoint yet, so only an
+// admin can save here (through PATCH /admin/users/{id}).
+export async function updateUser(
+  user: User,
+  changes: { name: string; email: string },
+) {
+  if (user.role !== "admin" || user.backend_id === undefined) {
+    throw new Error("Only the admin can change your name or email.");
+  }
+  try {
+    const updated = await updateAdminUser(user.backend_id, {
+      fullName: changes.name.trim(),
+      email: changes.email.trim().toLowerCase(),
+    });
+    return toUser(updated, user.id);
+  } catch (err) {
+    throw new Error(errorText(err));
+  }
 }

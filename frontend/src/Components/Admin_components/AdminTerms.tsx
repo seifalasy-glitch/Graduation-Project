@@ -4,30 +4,49 @@ import PageHead from "../Shared_components/PageHead";
 import Toast from "../Shared_components/Toast";
 import Icon from "../Shared_components/Icon";
 import {
+  addCourse,
   addOffering,
   addTerm,
+  Course,
   getCourses,
   getOfferings,
   getTerms,
-} from "../../academicApi";
-import { AcademicTerm, Course, CourseOffering } from "../../types";
-import { longDate, shortDate, termName } from "../../format";
+  Offering,
+  Term,
+  TermType,
+} from "../../backendAcademic";
+import { errorText } from "../../backendApi";
+import { termLabelOf, termStatus } from "../../courseHelpers";
+import { longDate, shortDate } from "../../format";
 
-const termTypes = ["fall", "spring", "summer"];
+// Real backend: /terms, /courses and /offerings (API contract "Academic").
+// A term is an academic year + Fall / Spring / Summer. Every course added to it
+// becomes an offering with a section.
+
+const termTypes: TermType[] = ["FALL", "SPRING", "SUMMER"];
 
 function AdminTerms() {
   const [courses, setCourses] = useState<Course[]>([]);
-  const [terms, setTerms] = useState<AcademicTerm[]>([]);
-  const [offerings, setOfferings] = useState<CourseOffering[]>([]);
+  const [terms, setTerms] = useState<Term[]>([]);
+  const [offerings, setOfferings] = useState<Offering[]>([]);
   const [error, setError] = useState("");
 
-  const [name, setName] = useState("");
+  const [termType, setTermType] = useState<TermType>("FALL");
+  const [year, setYear] = useState("");
   const [start, setStart] = useState("");
   const [end, setEnd] = useState("");
+  const [section, setSection] = useState("1");
+  const [capacity, setCapacity] = useState("60");
   const [search, setSearch] = useState("");
   const [picked, setPicked] = useState<number[]>([]);
   const [toast, setToast] = useState("");
   const [saving, setSaving] = useState(false);
+
+  // New course for the catalog
+  const [newOpen, setNewOpen] = useState(false);
+  const [newCode, setNewCode] = useState("");
+  const [newTitle, setNewTitle] = useState("");
+  const [newHours, setNewHours] = useState("3");
 
   useEffect(() => {
     async function loadData() {
@@ -36,24 +55,25 @@ function AdminTerms() {
         setTerms(await getTerms());
         setOfferings(await getOfferings());
       } catch (err) {
-        setError("Can't load terms. Did you run: npm run server ?");
+        setError(errorText(err));
       }
     }
     loadData();
   }, []);
 
-  const words = name.trim().split(" ");
-  const termType = words[0].toLowerCase();
-  const year = Number(words[1]);
-  const nameOk =
-    words.length === 2 && termTypes.includes(termType) && year > 2000;
+  // The academic year looks like 2026/2027
+  const years = year.trim().split("/");
+  const yearOk =
+    years.length === 2 &&
+    Number(years[0]) > 2000 &&
+    Number(years[1]) === Number(years[0]) + 1;
   const badRange = start !== "" && end !== "" && end <= start;
   const ready =
-    nameOk && start !== "" && end !== "" && !badRange && picked.length > 0;
+    yearOk && start !== "" && end !== "" && !badRange && section.trim() !== "";
 
   const text = search.toLowerCase();
   const visible = courses.filter((course) =>
-    (course.course_code + course.title).toLowerCase().includes(text),
+    (course.courseCode + course.title).toLowerCase().includes(text),
   );
 
   function toggle(courseId: number) {
@@ -65,62 +85,73 @@ function AdminTerms() {
   }
 
   function getCode(courseId: number) {
-    const course = courses.find((item) => item.id === courseId);
+    const course = courses.find((item) => item.courseId === courseId);
     if (course === undefined) {
       return "";
     }
-    return course.course_code;
+    return course.courseCode;
   }
 
   function reset() {
-    setName("");
+    setYear("");
     setStart("");
     setEnd("");
     setPicked([]);
     setSearch("");
+    setSection("1");
   }
 
   async function handleSave() {
     setSaving(true);
+    setError("");
     try {
-      let academicYear = year - 1 + "/" + year;
-      if (termType === "fall") {
-        academicYear = year + "/" + (year + 1);
-      }
       const term = await addTerm({
-        academic_year: academicYear,
-        term_type: termType,
-        start_date: start,
-        end_date: end,
-        add_drop_end: start,
-        exams_start: end,
-        status: "Scheduled",
+        academicYear: year.trim(),
+        termType: termType,
+        startDate: start,
+        endDate: end,
       });
-      const added: CourseOffering[] = [];
+      const added: Offering[] = [];
       for (const courseId of picked) {
         const offering = await addOffering({
-          course_id: courseId,
-          term_id: term.id,
-          section: "A",
-          capacity: 60,
-          coursework_max: 40,
-          days: [],
-          start_hour: 0,
-          end_hour: 0,
-          room_id: 0,
-          emoji: "📘",
-          syllabus_progress: 0,
+          courseId: courseId,
+          termId: term.termId,
+          section: section.trim(),
+          capacity: capacity.trim() === "" ? null : Number(capacity),
+          courseworkMax: 40,
         });
         added.push(offering);
       }
       setTerms([...terms, term]);
       setOfferings([...offerings, ...added]);
-      setToast(name.trim() + " saved with its course structure.");
+      setToast(
+        termLabelOf(term) + " saved with " + added.length + " course offerings.",
+      );
       reset();
     } catch (err) {
-      setError("Couldn't save the term, try again.");
+      setError(errorText(err));
     }
     setSaving(false);
+  }
+
+  async function handleNewCourse(e: React.FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setError("");
+    try {
+      const saved = await addCourse({
+        courseCode: newCode.trim().toUpperCase(),
+        title: newTitle.trim(),
+        creditHours: Number(newHours),
+      });
+      setCourses([...courses, saved]);
+      setPicked([...picked, saved.courseId]);
+      setNewCode("");
+      setNewTitle("");
+      setNewHours("3");
+      setNewOpen(false);
+    } catch (err) {
+      setError(errorText(err));
+    }
   }
 
   function getStatusClass(status: string) {
@@ -150,17 +181,31 @@ function AdminTerms() {
           <h2 className="terms-h2">Add Academic Term</h2>
         </div>
         <div className="terms-form-body">
-          <label className="field-label">Term Name</label>
-          <input
-            className="input"
-            value={name}
-            placeholder="e.g., Fall 2026"
-            onChange={(e) => setName(e.target.value)}
-          />
-          {name !== "" && !nameOk && (
-            <p className="terms-bad">
-              Use a season and a year, like Fall 2026 or Spring 2027.
-            </p>
+          <div className="terms-date">
+            <label className="field-label">Term</label>
+            <select
+              className="input"
+              value={termType}
+              onChange={(e) => setTermType(e.target.value as TermType)}
+            >
+              {termTypes.map((type) => (
+                <option key={type} value={type}>
+                  {type.charAt(0) + type.slice(1).toLowerCase()}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="terms-date right">
+            <label className="field-label">Academic Year</label>
+            <input
+              className="input"
+              value={year}
+              placeholder="e.g., 2026/2027"
+              onChange={(e) => setYear(e.target.value)}
+            />
+          </div>
+          {year !== "" && !yearOk && (
+            <p className="terms-bad">Write the year like 2026/2027.</p>
           )}
 
           <div className="terms-dates">
@@ -190,6 +235,31 @@ function AdminTerms() {
             </p>
           )}
 
+          <div className="terms-dates">
+            <div className="terms-date">
+              <label className="field-label">Section for the added courses</label>
+              <input
+                className="input"
+                value={section}
+                placeholder="e.g., 1"
+                onChange={(e) => setSection(e.target.value)}
+              />
+            </div>
+            <div className="terms-date right">
+              <label className="field-label">
+                Capacity
+                <span className="field-hint">empty = no limit</span>
+              </label>
+              <input
+                className="input"
+                type="number"
+                min={1}
+                value={capacity}
+                onChange={(e) => setCapacity(e.target.value)}
+              />
+            </div>
+          </div>
+
           <label className="field-label terms-courses-label">
             Add Courses
             <span className="field-hint">{picked.length} added</span>
@@ -218,21 +288,75 @@ function AdminTerms() {
             </div>
             <div className="terms-catalog-list">
               {visible.map((course) => {
-                const on = picked.includes(course.id);
+                const on = picked.includes(course.courseId);
                 return (
                   <button
-                    key={course.id}
+                    key={course.courseId}
                     className={on ? "terms-course on" : "terms-course"}
-                    onClick={() => toggle(course.id)}
+                    onClick={() => toggle(course.courseId)}
                   >
                     <span className={on ? "terms-box on" : "terms-box"}>
                       {on ? "✓" : ""}
                     </span>
-                    <b className="terms-code">{course.course_code}</b>
-                    <span className="muted">{course.title}</span>
+                    <b className="terms-code">{course.courseCode}</b>
+                    <span className="muted">
+                      {course.title} · {course.creditHours} credits
+                    </span>
                   </button>
                 );
               })}
+              {visible.length === 0 && (
+                <p className="empty">No courses in the catalog match.</p>
+              )}
+            </div>
+            <div className="terms-catalog-search">
+              {newOpen ? (
+                <form onSubmit={handleNewCourse}>
+                  <input
+                    className="input terms-new-code"
+                    value={newCode}
+                    placeholder="Code, e.g. COMP301"
+                    onChange={(e) => setNewCode(e.target.value)}
+                  />
+                  <input
+                    className="input terms-new-title"
+                    value={newTitle}
+                    placeholder="Course title"
+                    onChange={(e) => setNewTitle(e.target.value)}
+                  />
+                  <input
+                    className="input terms-new-hours"
+                    type="number"
+                    min={1}
+                    value={newHours}
+                    onChange={(e) => setNewHours(e.target.value)}
+                  />
+                  <button
+                    type="button"
+                    className="btn-ghost btn-small"
+                    onClick={() => setNewOpen(false)}
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    className="btn-primary btn-small"
+                    disabled={
+                      newCode.trim() === "" ||
+                      newTitle.trim() === "" ||
+                      !(Number(newHours) > 0)
+                    }
+                  >
+                    Add to catalog
+                  </button>
+                </form>
+              ) : (
+                <button
+                  className="btn-ghost btn-small"
+                  onClick={() => setNewOpen(true)}
+                >
+                  + New course in the catalog
+                </button>
+              )}
             </div>
           </div>
         </div>
@@ -255,26 +379,28 @@ function AdminTerms() {
         <h2 className="terms-h2">Existing terms</h2>
         <ul className="card terms-list">
           {terms.map((term) => (
-            <li key={term.id} className="terms-row">
+            <li key={term.termId} className="terms-row">
               <span className="subtle">
                 <Icon name="calendar" />
               </span>
-              <b className="terms-name">
-                {termName(term.term_type, term.academic_year)}
-              </b>
+              <b className="terms-name">{termLabelOf(term)}</b>
               <span className="terms-range">
-                {shortDate(term.start_date)} – {longDate(term.end_date)}
+                {shortDate(term.startDate)} – {longDate(term.endDate)}
               </span>
               <span className="terms-count">
                 {
-                  offerings.filter((offering) => offering.term_id === term.id)
-                    .length
+                  offerings.filter(
+                    (offering) => offering.term.termId === term.termId,
+                  ).length
                 }{" "}
                 courses
               </span>
-              <span className={getStatusClass(term.status)}>{term.status}</span>
+              <span className={getStatusClass(termStatus(term))}>
+                {termStatus(term)}
+              </span>
             </li>
           ))}
+          {terms.length === 0 && <li className="empty">No terms yet.</li>}
         </ul>
       </section>
     </div>

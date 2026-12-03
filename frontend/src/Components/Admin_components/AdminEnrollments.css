@@ -236,3 +236,38 @@
   font-size: 12px;
   color: #9b9a97;
 }
+
+.enroll-inline {
+  display: inline-block;
+  vertical-align: middle;
+  width: auto;
+  margin-right: 8px;
+}
+
+.enroll-inline.small {
+  width: 130px;
+}
+
+.enroll-group-form {
+  margin-top: 16px;
+  padding: 16px;
+}
+
+.enroll-group-form .enroll-summary-title {
+  margin-bottom: 12px;
+}
+
+.enroll-seat {
+  display: inline-block;
+  width: 90px;
+  margin-right: 8px;
+  padding: 6px 8px;
+}
+
+.btn-primary.enroll-full {
+  color: #ffffff;
+}
+
+.btn-ghost.enroll-full {
+  color: #37352f;
+}

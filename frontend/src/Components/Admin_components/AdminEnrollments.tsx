@@ -1,177 +1,305 @@
 import { useEffect, useState } from "react";
 import "./AdminEnrollments.css";
+import "./AdminUsers.css";
 import PageHead from "../Shared_components/PageHead";
 import Toast from "../Shared_components/Toast";
 import Icon from "../Shared_components/Icon";
+import OfferingGroups from "./OfferingGroups";
 import {
   addEnrollment,
-  addMembership,
-  addTeachingAssignment,
-  getCourses,
-  getEnrollments,
-  getGroups,
-  getOfferings,
-  getUsersByRole,
-} from "../../academicApi";
-import {
-  Course,
-  CourseOffering,
+  addMember,
+  downloadEnrollmentsTemplate,
   Enrollment,
-  StudentGroup,
-  User,
-} from "../../types";
-import { lastName } from "../../format";
+  getGroups,
+  getOfferingEnrollments,
+  getOfferings,
+  getPrograms,
+  getTerms,
+  getUsersWithRole,
+  Group,
+  importEnrollments,
+  Offering,
+  Program,
+  Term,
+  updateEnrollment,
+} from "../../backendAcademic";
+import { ApiUser, BulkImportResult, errorText } from "../../backendApi";
+import { currentTerm, groupText, termLabelOf } from "../../courseHelpers";
+
+// Real backend: offerings, enrollments, groups, teaching assignments and the
+// enrollment Excel import (API contract "Enrollment" and "Bulk import").
 
 function AdminEnrollments() {
-  const [groups, setGroups] = useState<StudentGroup[]>([]);
-  const [offerings, setOfferings] = useState<CourseOffering[]>([]);
-  const [courses, setCourses] = useState<Course[]>([]);
-  const [doctors, setDoctors] = useState<User[]>([]);
-  const [students, setStudents] = useState<User[]>([]);
+  const [terms, setTerms] = useState<Term[]>([]);
+  const [termId, setTermId] = useState("");
+  const [offerings, setOfferings] = useState<Offering[]>([]);
+  const [offeringId, setOfferingId] = useState("");
+  const [programs, setPrograms] = useState<Program[]>([]);
+  const [students, setStudents] = useState<ApiUser[]>([]);
+  const [doctors, setDoctors] = useState<ApiUser[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
   const [error, setError] = useState("");
+  const [toast, setToast] = useState("");
 
-  const [groupId, setGroupId] = useState("");
-  const [doctorSearch, setDoctorSearch] = useState("");
-  const [doctorOpen, setDoctorOpen] = useState(false);
-  const [doctor, setDoctor] = useState<User | null>(null);
+  const [tab, setTab] = useState("students");
+  const [programId, setProgramId] = useState("");
+  const [lectureId, setLectureId] = useState("");
+  const [labId, setLabId] = useState("");
   const [studentSearch, setStudentSearch] = useState("");
   const [picked, setPicked] = useState<number[]>([]);
   const [saving, setSaving] = useState(false);
-  const [toast, setToast] = useState("");
+  const [seatEdits, setSeatEdits] = useState<Record<number, string>>({});
 
+  const [file, setFile] = useState<File | null>(null);
+  const [result, setResult] = useState<BulkImportResult | null>(null);
+  const [importing, setImporting] = useState(false);
+
+  // Terms, programs, students and doctors once.
   useEffect(() => {
     async function loadData() {
       try {
-        setGroups(await getGroups());
-        setOfferings(await getOfferings());
-        setCourses(await getCourses());
-        setDoctors(await getUsersByRole("doctor"));
-        setStudents(await getUsersByRole("student"));
-        setEnrollments(await getEnrollments());
+        const termList = await getTerms();
+        setTerms(termList);
+        const now = currentTerm(termList);
+        if (now !== undefined) {
+          setTermId(String(now.termId));
+        } else if (termList.length > 0) {
+          setTermId(String(termList[0].termId));
+        }
+        setPrograms(await getPrograms());
+        setStudents(await getUsersWithRole("STUDENT"));
+        setDoctors(await getUsersWithRole("DOCTOR"));
       } catch (err) {
-        setError("Can't load enrollments. Did you run: npm run server ?");
+        setError(errorText(err));
       }
     }
     loadData();
   }, []);
 
-  function getGroupLabel(group: StudentGroup) {
-    const offering = offerings.find((item) => item.id === group.offering_id);
-    if (offering === undefined) {
-      return group.label;
+  // The offerings of the chosen term.
+  useEffect(() => {
+    async function loadOfferings() {
+      if (termId === "") {
+        return;
+      }
+      try {
+        setOfferings(await getOfferings(Number(termId)));
+        setOfferingId("");
+      } catch (err) {
+        setError(errorText(err));
+      }
     }
-    const course = courses.find((item) => item.id === offering.course_id);
-    if (course === undefined) {
-      return group.label;
+    loadOfferings();
+  }, [termId]);
+
+  // Groups and enrollments of the chosen offering.
+  useEffect(() => {
+    async function loadOffering() {
+      if (offeringId === "") {
+        setGroups([]);
+        setEnrollments([]);
+        return;
+      }
+      try {
+        setGroups(await getGroups(Number(offeringId)));
+        setEnrollments(await getOfferingEnrollments(Number(offeringId)));
+      } catch (err) {
+        setError(errorText(err));
+      }
     }
-    return course.course_code + " · " + course.title + " — " + group.label;
+    loadOffering();
+    setPicked([]);
+    setLectureId("");
+    setLabId("");
+    setResult(null);
+    setFile(null);
+  }, [offeringId]);
+
+  async function reloadOffering() {
+    try {
+      setGroups(await getGroups(Number(offeringId)));
+      setEnrollments(await getOfferingEnrollments(Number(offeringId)));
+    } catch (err) {
+      setError(errorText(err));
+    }
   }
 
-  const selectedGroup = groups.find((group) => String(group.id) === groupId);
-  let selectedOffering: CourseOffering | undefined = undefined;
-  if (selectedGroup !== undefined) {
-    selectedOffering = offerings.find(
-      (item) => item.id === selectedGroup.offering_id,
-    );
+  const offering = offerings.find((o) => String(o.offeringId) === offeringId);
+  let capacity = 0;
+  if (offering !== undefined && offering.capacity !== null) {
+    capacity = offering.capacity;
   }
-  let capacity = 60;
-  if (selectedOffering !== undefined) {
-    capacity = selectedOffering.capacity;
-  }
+  const active = enrollments.filter((e) => e.status === "ACTIVE");
 
-  const doctorMatches = doctors.filter((item) =>
-    item.name.toLowerCase().includes(doctorSearch.toLowerCase()),
-  );
-
+  // Students who are not enrolled in this offering yet.
   const studentText = studentSearch.toLowerCase();
-  const visibleStudents = students.filter((item) =>
-    (item.name + item.university_id).toLowerCase().includes(studentText),
+  const visibleStudents = students.filter(
+    (item) =>
+      !active.some((e) => e.student.userId === item.userId) &&
+      (item.fullName + item.universityId).toLowerCase().includes(studentText),
   );
-
   const allOn =
     visibleStudents.length > 0 &&
-    visibleStudents.every((item) => picked.includes(item.id));
+    visibleStudents.every((item) => picked.includes(item.userId));
 
-  const ready =
-    selectedGroup !== undefined && doctor !== null && picked.length > 0;
+  const lectures = groups.filter((g) => g.groupType === "LECTURE");
+  const labs = groups.filter((g) => g.groupType === "PRACTICAL");
+  const ready = offering !== undefined && programId !== "" && picked.length > 0;
 
-  function toggleStudent(studentId: number) {
-    if (picked.includes(studentId)) {
-      setPicked(picked.filter((id) => id !== studentId));
+  function toggleStudent(userId: number) {
+    if (picked.includes(userId)) {
+      setPicked(picked.filter((id) => id !== userId));
     } else {
-      setPicked([...picked, studentId]);
+      setPicked([...picked, userId]);
     }
   }
 
   function toggleAll() {
     if (allOn) {
       setPicked(
-        picked.filter((id) => !visibleStudents.some((item) => item.id === id)),
+        picked.filter(
+          (id) => !visibleStudents.some((item) => item.userId === id),
+        ),
       );
     } else {
       const next = [...picked];
       visibleStudents.forEach((item) => {
-        if (!next.includes(item.id)) {
-          next.push(item.id);
+        if (!next.includes(item.userId)) {
+          next.push(item.userId);
         }
       });
       setPicked(next);
     }
   }
 
-  function reset() {
-    setGroupId("");
-    setDoctor(null);
-    setDoctorSearch("");
-    setPicked([]);
-    setStudentSearch("");
-  }
-
   async function handleSave() {
-    if (selectedGroup === undefined || doctor === null) {
+    if (offering === undefined) {
       return;
     }
     setSaving(true);
+    setError("");
+    let saved = 0;
     try {
-      await addTeachingAssignment({
-        group_id: selectedGroup.id,
-        doctor_user_id: doctor.id,
-        starts_at: "2026-09-14",
-        ends_at: "2026-12-24",
-      });
-      const added: Enrollment[] = [];
-      for (const studentId of picked) {
-        let enrollment = enrollments.find(
-          (item) =>
-            item.student_user_id === studentId &&
-            item.offering_id === selectedGroup.offering_id,
-        );
-        if (enrollment === undefined) {
-          enrollment = await addEnrollment({
-            student_user_id: studentId,
-            offering_id: selectedGroup.offering_id,
-            program_id: 1,
-            status: "active",
-          });
-          added.push(enrollment);
-        }
-        await addMembership({
-          enrollment_id: enrollment.id,
-          group_id: selectedGroup.id,
-          starts_at: "2026-09-14",
-          ends_at: "2026-12-24",
+      for (const userId of picked) {
+        const enrollment = await addEnrollment(offering.offeringId, {
+          studentUserId: userId,
+          programId: Number(programId),
+          seatNo: "",
         });
+        if (lectureId !== "") {
+          await addMember(Number(lectureId), enrollment.enrollmentId);
+        }
+        if (labId !== "") {
+          await addMember(Number(labId), enrollment.enrollmentId);
+        }
+        saved = saved + 1;
       }
-      setEnrollments([...enrollments, ...added]);
       setToast(
-        "Enrollments saved. Students will see the course in their hub immediately.",
+        saved +
+          " students enrolled. They will see the course on their home screen.",
       );
-      reset();
+      setPicked([]);
     } catch (err) {
-      setError("Couldn't save the enrollments, try again.");
+      setError(
+        (saved > 0 ? saved + " students were enrolled, then: " : "") +
+          errorText(err),
+      );
     }
+    await reloadOffering();
     setSaving(false);
+  }
+
+  async function handleSeat(enrollment: Enrollment) {
+    const value = seatEdits[enrollment.enrollmentId];
+    if (value === undefined) {
+      return;
+    }
+    setError("");
+    try {
+      await updateEnrollment(enrollment.enrollmentId, { seatNo: value.trim() });
+      const next = { ...seatEdits };
+      delete next[enrollment.enrollmentId];
+      setSeatEdits(next);
+      await reloadOffering();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  async function handleWithdraw(enrollment: Enrollment) {
+    setError("");
+    try {
+      await updateEnrollment(enrollment.enrollmentId, { status: "WITHDRAWN" });
+      setToast(enrollment.student.fullName + " was withdrawn from the course.");
+      await reloadOffering();
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  async function handleTemplate() {
+    setError("");
+    try {
+      await downloadEnrollmentsTemplate(Number(offeringId));
+    } catch (err) {
+      setError(errorText(err));
+    }
+  }
+
+  async function handleFile(e: React.ChangeEvent<HTMLInputElement>) {
+    if (!e.target.files || e.target.files.length === 0) {
+      return;
+    }
+    const picked = e.target.files[0];
+    e.target.value = "";
+    setFile(picked);
+    setError("");
+    setImporting(true);
+    try {
+      setResult(await importEnrollments(Number(offeringId), picked, "PREVIEW"));
+    } catch (err) {
+      setError(errorText(err));
+    }
+    setImporting(false);
+  }
+
+  async function handleImport() {
+    if (file === null) {
+      return;
+    }
+    setImporting(true);
+    setError("");
+    try {
+      const saved = await importEnrollments(Number(offeringId), file, "COMMIT");
+      if (saved.saved) {
+        setToast(
+          "Excel saved: " +
+            saved.toCreate +
+            " new enrollments, " +
+            saved.toUpdate +
+            " updated.",
+        );
+        setResult(null);
+        setFile(null);
+        await reloadOffering();
+      } else {
+        setResult(saved);
+      }
+    } catch (err) {
+      setError(errorText(err));
+    }
+    setImporting(false);
+  }
+
+  function offeringLabel(item: Offering) {
+    return (
+      item.course.courseCode +
+      " · " +
+      item.course.title +
+      " — Section " +
+      item.section
+    );
   }
 
   return (
@@ -179,7 +307,7 @@ function AdminEnrollments() {
       <PageHead
         eyebrow="Admin · Academic structure"
         title="Enrollments & Assignments"
-        desc="Link a course section to its doctor and enrolled students."
+        desc="Enroll students in a course, set up its lecture and lab groups, and link a doctor to each group."
       />
 
       {toast !== "" && (
@@ -187,168 +315,389 @@ function AdminEnrollments() {
           <Toast text={toast} onClose={() => setToast("")} />
         </div>
       )}
-      {error !== "" && <p className="msg-error">{error}</p>}
+      {error !== "" && <p className="msg-error enroll-gap">{error}</p>}
 
       <div className="enroll-layout">
         <div className="enroll-main">
-          <label className="field-label">Select Course & Section</label>
+          <label className="field-label">Term</label>
           <select
-            className={groupId === "" ? "input placeholder" : "input"}
-            value={groupId}
-            onChange={(e) => setGroupId(e.target.value)}
+            className="input"
+            value={termId}
+            onChange={(e) => setTermId(e.target.value)}
           >
-            <option value="">Choose a course section…</option>
-            {groups.map((group) => (
-              <option key={group.id} value={group.id}>
-                {getGroupLabel(group)}
+            {terms.map((term) => (
+              <option key={term.termId} value={term.termId}>
+                {termLabelOf(term)}
               </option>
             ))}
           </select>
 
-          <label className="field-label enroll-block">Assign Doctor</label>
-          {doctor !== null ? (
-            <div className="enroll-doctor">
-              <span className="enroll-doctor-avatar">
-                {lastName(doctor.name).charAt(0)}
-              </span>
-              <span className="enroll-doctor-name">{doctor.name}</span>
+          <label className="field-label enroll-block">
+            Select Course & Section
+          </label>
+          <select
+            className={offeringId === "" ? "input placeholder" : "input"}
+            value={offeringId}
+            onChange={(e) => setOfferingId(e.target.value)}
+          >
+            <option value="">Choose a course section…</option>
+            {offerings.map((item) => (
+              <option key={item.offeringId} value={item.offeringId}>
+                {offeringLabel(item)}
+              </option>
+            ))}
+          </select>
+          {offerings.length === 0 && termId !== "" && (
+            <p className="enroll-hint">
+              This term has no courses yet. Add them in Academic Terms.
+            </p>
+          )}
+
+          {offering !== undefined && (
+            <div className="tabs enroll-block">
               <button
-                className="enroll-change"
-                onClick={() => {
-                  setDoctor(null);
-                  setDoctorSearch("");
-                }}
+                className={tab === "students" ? "tab active" : "tab"}
+                onClick={() => setTab("students")}
               >
-                Change
+                Enroll students
               </button>
-            </div>
-          ) : (
-            <div className="enroll-search-box">
-              <span className="enroll-search-icon">
-                <Icon name="search" />
-              </span>
-              <input
-                className="input enroll-search-input"
-                value={doctorSearch}
-                placeholder="Search doctors by name…"
-                onChange={(e) => {
-                  setDoctorSearch(e.target.value);
-                  setDoctorOpen(true);
-                }}
-                onFocus={() => setDoctorOpen(true)}
-                onBlur={() => setTimeout(() => setDoctorOpen(false), 150)}
-              />
-              {doctorOpen && (
-                <ul className="enroll-dropdown">
-                  {doctorMatches.length === 0 && (
-                    <li className="enroll-dropdown-empty">
-                      No doctors match "{doctorSearch}"
-                    </li>
-                  )}
-                  {doctorMatches.map((item) => (
-                    <li key={item.id}>
-                      <button
-                        className="enroll-dropdown-item"
-                        onClick={() => {
-                          setDoctor(item);
-                          setDoctorOpen(false);
-                        }}
-                      >
-                        {item.name}
-                        <span className="enroll-dropdown-dept">
-                          {item.department}
-                        </span>
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              )}
+              <button
+                className={tab === "groups" ? "tab active" : "tab"}
+                onClick={() => setTab("groups")}
+              >
+                Groups & doctors · {groups.length}
+              </button>
+              <button
+                className={tab === "enrolled" ? "tab active" : "tab"}
+                onClick={() => setTab("enrolled")}
+              >
+                Enrolled · {active.length}
+              </button>
+              <button
+                className={tab === "import" ? "tab active" : "tab"}
+                onClick={() => setTab("import")}
+              >
+                Excel import
+              </button>
             </div>
           )}
 
-          <label className="field-label enroll-block">
-            Enroll Students
-            <span className="field-hint">{picked.length} selected</span>
-          </label>
-          <div className="enroll-students">
-            <div className="enroll-students-bar">
-              <span className="subtle">
-                <Icon name="search" />
-              </span>
-              <input
-                className="enroll-students-input"
-                value={studentSearch}
-                placeholder="Filter by name or student ID"
-                onChange={(e) => setStudentSearch(e.target.value)}
-              />
-              <button className="enroll-select-all" onClick={toggleAll}>
-                {allOn ? "Clear visible" : "Select all"}
-              </button>
+          {offering !== undefined && tab === "groups" && (
+            <OfferingGroups
+              offeringId={offering.offeringId}
+              groups={groups}
+              doctors={doctors}
+              onChanged={reloadOffering}
+            />
+          )}
+
+          {offering !== undefined && tab === "students" && (
+            <div>
+              <label className="field-label enroll-block">Program</label>
+              <select
+                className={programId === "" ? "input placeholder" : "input"}
+                value={programId}
+                onChange={(e) => setProgramId(e.target.value)}
+              >
+                <option value="">The students' program…</option>
+                {programs
+                  .filter((p) => p.active)
+                  .map((p) => (
+                    <option key={p.programId} value={p.programId}>
+                      {p.code} · {p.name}
+                    </option>
+                  ))}
+              </select>
+
+              <div className="enroll-block">
+                <div className="terms-date">
+                  <label className="field-label">Lecture group</label>
+                  <select
+                    className="input"
+                    value={lectureId}
+                    onChange={(e) => setLectureId(e.target.value)}
+                  >
+                    <option value="">No lecture group now</option>
+                    {lectures.map((g) => (
+                      <option key={g.groupId} value={g.groupId}>
+                        {groupText(g)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="terms-date right">
+                  <label className="field-label">Lab group</label>
+                  <select
+                    className="input"
+                    value={labId}
+                    onChange={(e) => setLabId(e.target.value)}
+                  >
+                    <option value="">No lab group now</option>
+                    {labs.map((g) => (
+                      <option key={g.groupId} value={g.groupId}>
+                        {groupText(g)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <label className="field-label enroll-block">
+                Enroll Students
+                <span className="field-hint">{picked.length} selected</span>
+              </label>
+              <div className="enroll-students">
+                <div className="enroll-students-bar">
+                  <span className="subtle">
+                    <Icon name="search" />
+                  </span>
+                  <input
+                    className="enroll-students-input"
+                    value={studentSearch}
+                    placeholder="Filter by name or student ID"
+                    onChange={(e) => setStudentSearch(e.target.value)}
+                  />
+                  <button className="enroll-select-all" onClick={toggleAll}>
+                    {allOn ? "Clear visible" : "Select all"}
+                  </button>
+                </div>
+                <ul className="enroll-students-list">
+                  {visibleStudents.map((item) => {
+                    const on = picked.includes(item.userId);
+                    return (
+                      <li key={item.userId}>
+                        <label
+                          className={on ? "enroll-student on" : "enroll-student"}
+                        >
+                          <input
+                            className="checkbox"
+                            type="checkbox"
+                            checked={on}
+                            onChange={() => toggleStudent(item.userId)}
+                          />
+                          <span className="enroll-student-name">
+                            {item.fullName}
+                          </span>
+                          <span className="enroll-student-id">
+                            {item.universityId}
+                          </span>
+                        </label>
+                      </li>
+                    );
+                  })}
+                  {visibleStudents.length === 0 && (
+                    <li className="enroll-dropdown-empty">
+                      No students to add.
+                    </li>
+                  )}
+                </ul>
+              </div>
             </div>
-            <ul className="enroll-students-list">
-              {visibleStudents.map((item) => {
-                const on = picked.includes(item.id);
-                return (
-                  <li key={item.id}>
-                    <label
-                      className={on ? "enroll-student on" : "enroll-student"}
+          )}
+
+          {offering !== undefined && tab === "enrolled" && (
+            <div className="table-wrap enroll-block">
+              <table className="table">
+                <thead>
+                  <tr>
+                    <th>Student</th>
+                    <th>Program</th>
+                    <th>Seat no.</th>
+                    <th>Status</th>
+                    <th />
+                  </tr>
+                </thead>
+                <tbody>
+                  {enrollments.map((item) => {
+                    const edit = seatEdits[item.enrollmentId];
+                    return (
+                      <tr key={item.enrollmentId}>
+                        <td>
+                          <b>{item.student.fullName}</b>
+                          <p className="subtle">{item.student.universityId}</p>
+                        </td>
+                        <td className="muted">{item.programName}</td>
+                        <td>
+                          <input
+                            className="input enroll-seat"
+                            value={
+                              edit !== undefined
+                                ? edit
+                                : item.seatNo !== null
+                                  ? item.seatNo
+                                  : ""
+                            }
+                            placeholder="—"
+                            onChange={(e) =>
+                              setSeatEdits({
+                                ...seatEdits,
+                                [item.enrollmentId]: e.target.value,
+                              })
+                            }
+                          />
+                          {edit !== undefined && (
+                            <button
+                              className="btn-ghost btn-small"
+                              onClick={() => handleSeat(item)}
+                            >
+                              Save
+                            </button>
+                          )}
+                        </td>
+                        <td>
+                          <span
+                            className={
+                              item.status === "ACTIVE" ? "pill green" : "pill"
+                            }
+                          >
+                            {item.status.charAt(0) +
+                              item.status.slice(1).toLowerCase()}
+                          </span>
+                        </td>
+                        <td>
+                          {item.status === "ACTIVE" && (
+                            <button
+                              className="btn-ghost btn-small btn-danger"
+                              onClick={() => handleWithdraw(item)}
+                            >
+                              Withdraw
+                            </button>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
+                  {enrollments.length === 0 && (
+                    <tr>
+                      <td colSpan={5} className="empty">
+                        No students in this course yet.
+                      </td>
+                    </tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+          )}
+
+          {offering !== undefined && tab === "import" && (
+            <section className="card users-import enroll-block">
+              <div className="users-import-head">
+                <h2 className="users-h2">Import enrollments via Excel</h2>
+                <p className="users-small">
+                  Columns: UniversityId, ProgramCode, SeatNo, LectureGroup,
+                  LabGroup.
+                </p>
+                <button className="users-template" onClick={handleTemplate}>
+                  Download template
+                </button>
+              </div>
+              <div className="users-import-body">
+                <label className="users-drop">
+                  <span className="users-drop-icon">
+                    <Icon name="upload" size={24} />
+                  </span>
+                  <span className="users-drop-title">
+                    {importing
+                      ? "Checking " + (file !== null ? file.name : "") + "…"
+                      : file !== null
+                        ? file.name
+                        : "Choose the Excel file"}
+                  </span>
+                  <span className="users-drop-sub">.xlsx made from the template</span>
+                  <input
+                    className="hidden-input"
+                    type="file"
+                    accept=".xlsx"
+                    onChange={handleFile}
+                  />
+                </label>
+
+                {result !== null && result.errorCount > 0 && (
+                  <div className="table-wrap enroll-block">
+                    <table className="table">
+                      <thead>
+                        <tr>
+                          <th>Row</th>
+                          <th>Column</th>
+                          <th>Issue</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {result.errors.map((row, index) => (
+                          <tr key={index}>
+                            <td className="users-strong">Row {row.rowNo}</td>
+                            <td className="muted">{row.column || "—"}</td>
+                            <td className="users-issue">{row.message}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
+                {result !== null && result.errorCount === 0 && (
+                  <div className="users-actions">
+                    <span className="users-small">
+                      {result.totalRows} rows · {result.toCreate} new ·{" "}
+                      {result.toUpdate} changed · {result.unchanged} unchanged
+                    </span>{" "}
+                    <button
+                      className="btn-primary"
+                      disabled={importing}
+                      onClick={handleImport}
                     >
-                      <input
-                        className="checkbox"
-                        type="checkbox"
-                        checked={on}
-                        onChange={() => toggleStudent(item.id)}
-                      />
-                      <span className="enroll-student-name">{item.name}</span>
-                      <span className="enroll-student-id">
-                        {item.university_id}
-                      </span>
-                    </label>
-                  </li>
-                );
-              })}
-              {visibleStudents.length === 0 && (
-                <li className="enroll-dropdown-empty">No students match.</li>
-              )}
-            </ul>
-          </div>
+                      <Icon name="db" />
+                      Save enrollments
+                    </button>
+                  </div>
+                )}
+              </div>
+            </section>
+          )}
         </div>
 
         <aside className="card enroll-summary">
           <p className="enroll-summary-title">Summary</p>
-          <p className="enroll-summary-label">Section</p>
+          <p className="enroll-summary-label">Course</p>
           <p className="enroll-summary-value">
-            {selectedGroup !== undefined ? getGroupLabel(selectedGroup) : "—"}
+            {offering !== undefined ? offeringLabel(offering) : "—"}
           </p>
-          <p className="enroll-summary-label">Doctor</p>
+          <p className="enroll-summary-label">Groups</p>
           <p className="enroll-summary-value">
-            {doctor !== null ? doctor.name : "—"}
+            {lectures.length} lecture · {labs.length} lab
           </p>
           <p className="enroll-summary-label">Students</p>
           <p className="enroll-summary-value">
-            {picked.length}{" "}
-            <span className="enroll-capacity">/ {capacity} capacity</span>
+            {active.length + picked.length}{" "}
+            <span className="enroll-capacity">
+              / {capacity > 0 ? capacity : "no limit"}
+            </span>
           </p>
           <div className="progress enroll-progress">
             <div
               className="progress-fill"
-              style={{ width: (picked.length / capacity) * 100 + "%" }}
+              style={{
+                width:
+                  capacity > 0
+                    ? ((active.length + picked.length) / capacity) * 100 + "%"
+                    : "0%",
+              }}
             />
           </div>
           <button
             className="btn-primary enroll-full"
-            disabled={!ready || saving}
+            disabled={!ready || saving || tab !== "students"}
             onClick={handleSave}
           >
             <Icon name="check" />
-            Save Enrollments
+            {saving ? "Saving…" : "Save Enrollments"}
           </button>
-          <button className="btn-ghost enroll-full" onClick={reset}>
+          <button className="btn-ghost enroll-full" onClick={() => setPicked([])}>
             Reset
           </button>
-          {!ready && (
+          {!ready && tab === "students" && (
             <p className="enroll-hint">
-              Choose a section, a doctor, and at least one student.
+              Choose a course, a program and at least one student.
             </p>
           )}
         </aside>

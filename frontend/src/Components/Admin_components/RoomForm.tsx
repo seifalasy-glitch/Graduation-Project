@@ -1,6 +1,17 @@
 import { useState } from "react";
 import Icon from "../Shared_components/Icon";
-import { Room } from "../../types";
+import { NetworkMode } from "../../backendAcademic";
+
+export type RoomInput = {
+  roomCode: string;
+  name: string;
+  building: string;
+  capacity: number;
+  networkMode: NetworkMode;
+  ssid: string;
+  routerMac: string;
+  subnet: string;
+};
 
 const subnets = [
   "CS-Labs · 10.12.3.0/24",
@@ -13,7 +24,7 @@ const subnets = [
 type RoomFormProps = {
   existing: string[];
   onClose: () => void;
-  onSave: (room: Omit<Room, "id">) => void;
+  onSave: (room: RoomInput) => void;
 };
 
 function isMacAddress(text: string) {
@@ -61,15 +72,17 @@ function RoomForm({ existing, onClose, onSave }: RoomFormProps) {
       return;
     }
     setSaving(true);
+    // The backend wants only the subnet, e.g. "10.12.3.0/24".
+    const parts = subnet.split("· ");
     onSave({
-      room_code: roomCode.trim().toUpperCase(),
+      roomCode: roomCode.trim().toUpperCase(),
       name: name.trim(),
       building: building.trim(),
       capacity: seats,
-      network_mode: mode,
-      network: mode === "router" ? ssid.trim() : subnet,
-      mac_address: mode === "router" ? mac.toUpperCase() : "",
-      status: "Active",
+      networkMode: mode === "router" ? "LOCAL_ROUTER" : "CAMPUS_WIFI",
+      ssid: mode === "router" ? ssid.trim() : "",
+      routerMac: mode === "router" ? mac.toUpperCase() : "",
+      subnet: mode === "router" ? "" : parts[parts.length - 1],
     });
   }
 

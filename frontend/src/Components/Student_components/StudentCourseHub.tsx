@@ -2,96 +2,77 @@ import { useEffect, useState } from "react";
 import "./StudentCourses.css";
 import Icon from "../Shared_components/Icon";
 import { PendingTask } from "./StudentCourses";
-import { CourseInfo } from "../../courseHelpers";
+import { getMaterials } from "../../learningApi";
 import {
-  getGradeItems,
-  getMaterials,
-  getRecords,
-  getSessions,
-  getStudentGrades,
-} from "../../learningApi";
-import {
-  AttendanceRecord,
-  AttendanceSession,
-  CourseMaterial,
-  Enrollment,
-  GradeItem,
-  StudentGrade,
-} from "../../types";
-import { hourText, letterGrade, shortDate, timeText } from "../../format";
+  AttendanceWarning,
+  getMyAttendance,
+  getMyWarnings,
+  MyAttendance,
+} from "../../backendAttendance";
+import { errorText } from "../../backendApi";
+import { BackendCourse, groupText } from "../../courseHelpers";
+import { CourseMaterial } from "../../types";
+import { shortDate, timeText } from "../../format";
+
+// Real backend: GET /me/attendance and /me/attendance-warnings.
+// Materials still come from the mock data (not in the backend yet).
 
 type StudentCourseHubProps = {
-  info: CourseInfo;
-  enrollment: Enrollment;
+  info: BackendCourse;
   doctorName: string;
-  roomName: string;
-  week: number;
   tasks: PendingTask[];
   onBack: () => void;
   onOpenAI: () => void;
 };
 
 const statusLabels: Record<string, string> = {
-  present: "Present",
-  late: "Late",
-  absent: "Absent",
+  PRESENT: "Present",
+  LATE: "Late",
+  ABSENT: "Absent",
 };
 
 function StudentCourseHub({
   info,
-  enrollment,
   doctorName,
-  roomName,
-  week,
   tasks,
   onBack,
   onOpenAI,
 }: StudentCourseHubProps) {
   const [tab, setTab] = useState("lectures");
   const [materials, setMaterials] = useState<CourseMaterial[]>([]);
-  const [records, setRecords] = useState<AttendanceRecord[]>([]);
-  const [sessions, setSessions] = useState<AttendanceSession[]>([]);
-  const [gradeItems, setGradeItems] = useState<GradeItem[]>([]);
-  const [grades, setGrades] = useState<StudentGrade[]>([]);
+  const [mine, setMine] = useState<MyAttendance | null>(null);
+  const [warnings, setWarnings] = useState<AttendanceWarning[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
     async function loadData() {
       try {
-        setMaterials(await getMaterials(info.offering.id));
-        setRecords(
-          (await getRecords()).filter((r) => r.enrollment_id === enrollment.id),
-        );
-        setSessions(await getSessions());
-        setGradeItems(await getGradeItems());
-        setGrades(
-          (await getStudentGrades()).filter(
-            (g) => g.enrollment_id === enrollment.id,
-          ),
-        );
+        setMine(await getMyAttendance(info.offering.id));
+        const all = await getMyWarnings();
+        setWarnings(all.filter((w) => w.enrollmentId === info.enrollmentId));
       } catch (err) {
-        setError("Can't load this course. Did you run: npm run server ?");
+        setError(errorText(err));
+      }
+      try {
+        setMaterials(await getMaterials(info.offering.id));
+      } catch (err) {
+        setMaterials([]);
       }
     }
     loadData();
-  }, [info.offering.id, enrollment.id]);
+  }, [info.offering.id, info.enrollmentId]);
 
-  const attended = records.filter((r) => r.status !== "absent").length;
+  let attended = 0;
+  let held = 0;
   let attendance = 0;
-  if (records.length > 0) {
-    attendance = Math.round((attended / records.length) * 100);
-  }
-
-  let earned = 0;
-  let possible = 0;
-  grades.forEach((grade) => {
-    const item = gradeItems.find((g) => g.id === grade.grade_item_id);
-    if (item !== undefined) {
-      earned = earned + grade.score;
-      possible = possible + item.max_score;
+  if (mine !== null) {
+    attended = mine.present + mine.late;
+    held = mine.present + mine.late + mine.absent;
+    if (mine.attendancePercent !== null) {
+      attendance = Math.round(Number(mine.attendancePercent));
     }
-  });
-  const letter = possible > 0 ? letterGrade((earned / possible) * 100) : "—";
+  }
+  const sessions = mine !== null ? mine.sessions : [];
 
   const weeks: number[] = [];
   materials.forEach((m) => {
@@ -100,12 +81,6 @@ function StudentCourseHub({
     }
   });
   weeks.sort((a, b) => a - b);
-  const doneWeeks = weeks.filter((w) => w < week).length;
-
-  function sessionDate(sessionId: number) {
-    const session = sessions.find((s) => s.id === sessionId);
-    return session !== undefined ? shortDate(session.starts_at) : "";
-  }
 
   const tabs = [
     {
@@ -132,11 +107,8 @@ function StudentCourseHub({
           <Icon name="users" size={14} /> {doctorName}
         </span>
         <span>
-          <Icon name="clock" size={14} /> {info.offering.days.join(" & ")} ·{" "}
-          {hourText(info.offering.start_hour)}
-        </span>
-        <span>
-          <Icon name="home" size={14} /> {roomName}
+          <Icon name="clock" size={14} />{" "}
+          {info.groups.map((g) => groupText(g)).join("  ·  ")}
         </span>
       </p>
 
@@ -144,30 +116,24 @@ function StudentCourseHub({
 
       <div className="hub-stats">
         <div className="hub-stat">
-          <p className="hub-stat-label">
-            Syllabus Progress
-            <span className="hub-stat-right">
-              {doneWeeks}/{weeks.length} weeks
-            </span>
-          </p>
-          <p className="hub-stat-value">{info.offering.syllabus_progress}%</p>
-          <div className="progress">
-            <div
-              className="progress-fill"
-              style={{ width: info.offering.syllabus_progress + "%" }}
-            />
-          </div>
+          <p className="hub-stat-label">Your groups</p>
+          <p className="hub-stat-value">{info.groups.length}</p>
+          <p className="hub-stat-label">{info.programName}</p>
         </div>
         <div className="hub-stat">
           <p className="hub-stat-label">Attendance</p>
-          <p className="hub-stat-value">{attendance}%</p>
+          <p className="hub-stat-value">
+            {mine !== null && mine.attendancePercent !== null
+              ? attendance + "%"
+              : "—"}
+          </p>
           <p className="hub-stat-label">
-            {attended}/{records.length} sessions attended
+            {attended}/{held} sessions attended
           </p>
         </div>
         <div className="hub-stat">
-          <p className="hub-stat-label">Current grade</p>
-          <p className="hub-stat-value">{letter}</p>
+          <p className="hub-stat-label">Absence warnings</p>
+          <p className="hub-stat-value">{warnings.length}</p>
           <p className="hub-stat-label">
             {tasks.length} pending task{tasks.length === 1 ? "" : "s"}
           </p>
@@ -207,9 +173,7 @@ function StudentCourseHub({
         <ul className="hub-list">
           {weeks.map((w) => (
             <li key={w} className="hub-lecture">
-              <span className={w < week ? "hub-week done" : "hub-week"}>
-                {w < week ? "✓" : "W" + w}
-              </span>
+              <span className="hub-week">{"W" + w}</span>
               <span className="hub-lecture-text">
                 <b>{w === 0 ? "Course documents" : "Week " + w}</b>
                 {materials
@@ -237,7 +201,7 @@ function StudentCourseHub({
             <p className="hub-stat-label">Sessions attended</p>
             <p className="hub-att-big">
               {attended}
-              <span className="subtle">/{records.length}</span>
+              <span className="subtle">/{held}</span>
             </p>
             <div className="progress">
               <div
@@ -246,40 +210,57 @@ function StudentCourseHub({
               />
             </div>
             <p className="hub-att-pct">{attendance}% attendance</p>
-            <p
-              className={
-                attendance >= 80 ? "hub-att-note ok" : "hub-att-note low"
-              }
-            >
-              {attendance >= 80
-                ? "Above the 80% minimum requirement"
-                : "Below the 80% minimum. Attend upcoming sessions to recover."}
-            </p>
-            {["present", "late", "absent"].map((status) => (
+            {warnings.length > 0 ? (
+              <p className="hub-att-note low">
+                You have an absence warning ({warnings[0].absenceCount} of{" "}
+                {warnings[0].absenceLimit} allowed in{" "}
+                {warnings[0].groupType === "LECTURE" ? "lectures" : "labs"}).
+              </p>
+            ) : (
+              <p
+                className={
+                  attendance >= 80 || held === 0
+                    ? "hub-att-note ok"
+                    : "hub-att-note low"
+                }
+              >
+                {attendance >= 80 || held === 0
+                  ? "Late counts as attended · 2 lates = 1 absence for warnings"
+                  : "Below 80%. Attend upcoming sessions to recover."}
+              </p>
+            )}
+            {["PRESENT", "LATE", "ABSENT"].map((status) => (
               <p key={status} className="hub-legend">
-                <span className={"hub-legend-box " + status} />
+                <span
+                  className={"hub-legend-box " + status.toLowerCase()}
+                />
                 {statusLabels[status]}
-                <b>{records.filter((r) => r.status === status).length}</b>
+                <b>{sessions.filter((s) => s.status === status).length}</b>
               </p>
             ))}
           </div>
           <div className="hub-att-right">
             <p className="hub-att-head">Session record</p>
-            <p className="hub-stat-label">
-              {records.length} sessions this term
-            </p>
+            <p className="hub-stat-label">{sessions.length} sessions this term</p>
             <div className="hub-cells">
-              {records.map((record, index) => (
+              {sessions.map((session, index) => (
                 <span
-                  key={record.id}
-                  className={"hub-cell " + record.status}
+                  key={session.sessionId}
+                  className={
+                    "hub-cell " +
+                    (session.status !== null
+                      ? session.status.toLowerCase()
+                      : "")
+                  }
                   title={
-                    "Session " +
-                    (index + 1) +
+                    (session.groupType === "LECTURE" ? "Lecture " : "Lab ") +
+                    session.groupLabel +
                     " · " +
-                    sessionDate(record.session_id) +
+                    shortDate(session.startsAt) +
                     ": " +
-                    statusLabels[record.status]
+                    (session.status !== null
+                      ? statusLabels[session.status]
+                      : "Not marked")
                   }
                 >
                   {index + 1}

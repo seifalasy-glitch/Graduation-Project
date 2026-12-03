@@ -210,3 +210,34 @@
   margin-right: 8px;
   color: #7f56d9;
 }
+
+.programs-plan-btn {
+  margin-top: 12px;
+}
+
+.plan-add {
+  margin-top: 24px;
+  padding: 16px;
+}
+
+.plan-row {
+  margin-top: 12px;
+}
+
+.plan-half {
+  display: inline-block;
+  vertical-align: top;
+  width: 48.5%;
+}
+
+.plan-half.right {
+  margin-left: 3%;
+}
+
+.plan-add-btn {
+  margin-top: 16px;
+}
+
+.plan-table {
+  margin-top: 24px;
+}

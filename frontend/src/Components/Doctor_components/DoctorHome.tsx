@@ -1,50 +1,21 @@
 import { useEffect, useState } from "react";
 import "./DoctorHome.css";
 import Icon from "../Shared_components/Icon";
+import { getAlerts } from "../../learningApi";
+import { getMyTeachingGroups } from "../../backendAcademic";
+import { errorText } from "../../backendApi";
 import {
-  getCourses,
-  getEnrollments,
-  getGroups,
-  getOfferings,
-  getRooms,
-  getTeachingAssignments,
-  getTerms,
-} from "../../academicApi";
-import {
-  getAlerts,
-  getAssignments,
-  getGradeItems,
-  getRecords,
-  getSessions,
-  getStudentGrades,
-  getSubmissions,
-} from "../../learningApi";
-import {
-  getCourseInfo,
-  getDoctorOfferingIds,
-  CourseInfo,
+  BackendCourse,
+  dayShort,
+  groupTypeName,
+  hourNumber,
+  teachingToCourses,
 } from "../../courseHelpers";
-import {
-  AcademicTerm,
-  Alert,
-  AssignmentInfo,
-  AttendanceRecord,
-  AttendanceSession,
-  Enrollment,
-  GradeItem,
-  Room,
-  StudentGroup,
-  StudentGrade,
-  Submission,
-  User,
-} from "../../types";
-import {
-  hourText,
-  lastName,
-  termName,
-  timeAgo,
-  weekOfTerm,
-} from "../../format";
+import { Alert, User } from "../../types";
+import { hourText, lastName, timeAgo } from "../../format";
+
+// Real backend: GET /me/teaching-groups (courses, groups, students, attendance).
+// "Faculty Smart Alerts" are still mock data (no alerts in the API contract yet).
 
 type DoctorHomeProps = {
   user: User;
@@ -54,188 +25,115 @@ type DoctorHomeProps = {
 const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
-  const [myCourses, setMyCourses] = useState<CourseInfo[]>([]);
-  const [groups, setGroups] = useState<StudentGroup[]>([]);
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
-  const [rooms, setRooms] = useState<Room[]>([]);
-  const [terms, setTerms] = useState<AcademicTerm[]>([]);
-  const [assignments, setAssignments] = useState<AssignmentInfo[]>([]);
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [gradeItems, setGradeItems] = useState<GradeItem[]>([]);
-  const [grades, setGrades] = useState<StudentGrade[]>([]);
-  const [sessions, setSessions] = useState<AttendanceSession[]>([]);
-  const [teachingIds, setTeachingIds] = useState<number[]>([]);
-  const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [myCourses, setMyCourses] = useState<BackendCourse[]>([]);
   const [alerts, setAlerts] = useState<Alert[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
     async function loadData() {
       try {
-        const teaching = await getTeachingAssignments();
-        setTeachingIds(
-          teaching.filter((t) => t.doctor_user_id === user.id).map((t) => t.id),
-        );
-        const groupList = await getGroups();
-        const ids = getDoctorOfferingIds(user.id, teaching, groupList);
-        setMyCourses(
-          getCourseInfo(ids, await getOfferings(), await getCourses()),
-        );
-        setGroups(groupList);
-        setEnrollments(await getEnrollments());
-        setRooms(await getRooms());
-        setTerms(await getTerms());
-        setAssignments(await getAssignments());
-        setSubmissions(await getSubmissions());
-        setGradeItems(await getGradeItems());
-        setGrades(await getStudentGrades());
-        setSessions(await getSessions());
-        setRecords(await getRecords());
+        setMyCourses(teachingToCourses(await getMyTeachingGroups()));
+      } catch (err) {
+        setError(errorText(err));
+      }
+      try {
         setAlerts(await getAlerts(user.id));
       } catch (err) {
-        setError("Can't load your dashboard. Did you run: npm run server ?");
+        setAlerts([]);
       }
     }
     loadData();
   }, [user.id]);
 
-  const myOfferingIds = myCourses.map((item) => item.offering.id);
-
-  function countStudents(offeringId: number) {
-    return enrollments.filter((e) => e.offering_id === offeringId).length;
-  }
-
-  function countPending(offeringId: number) {
-    let count = 0;
-    assignments.forEach((assignment) => {
-      if (assignment.offering_id !== offeringId) {
-        return;
-      }
-      const item = gradeItems.find((g) => g.id === assignment.id);
-      submissions.forEach((submission) => {
-        if (submission.grade_item_id !== assignment.id) {
-          return;
-        }
-        const graded =
-          item !== undefined &&
-          grades.some(
-            (g) =>
-              g.grade_item_id === item.id &&
-              g.enrollment_id === submission.enrollment_id,
-          );
-        if (!graded) {
-          count = count + 1;
-        }
-      });
-    });
-    return count;
-  }
-
-  const studentIds: number[] = [];
-  enrollments.forEach((e) => {
-    if (
-      myOfferingIds.includes(e.offering_id) &&
-      !studentIds.includes(e.student_user_id)
-    ) {
-      studentIds.push(e.student_user_id);
+  let students = 0;
+  let groupCount = 0;
+  let attendanceSum = 0;
+  let attendanceCount = 0;
+  myCourses.forEach((info) => {
+    students = students + info.enrolledCount;
+    groupCount = groupCount + info.groups.length;
+    if (info.attendancePercent !== null) {
+      attendanceSum = attendanceSum + Number(info.attendancePercent);
+      attendanceCount = attendanceCount + 1;
     }
   });
-
-  let pendingTotal = 0;
-  myOfferingIds.forEach((id) => {
-    pendingTotal = pendingTotal + countPending(id);
-  });
-
-  const myGroupIds = groups
-    .filter((g) => myOfferingIds.includes(g.offering_id))
-    .map((g) => g.id);
-  const twoWeeksAgo = Date.now() - 14 * 24 * 60 * 60 * 1000;
-  const recentSessionIds = sessions
-    .filter(
-      (s) =>
-        myGroupIds.includes(s.group_id) &&
-        new Date(s.starts_at).getTime() > twoWeeksAgo,
-    )
-    .map((s) => s.id);
-  const recentRecords = records.filter((r) =>
-    recentSessionIds.includes(r.session_id),
-  );
-  const presentCount = recentRecords.filter(
-    (r) => r.status !== "absent",
-  ).length;
-  let attendance = 0;
-  if (recentRecords.length > 0) {
-    attendance = Math.round((presentCount / recentRecords.length) * 100);
+  let attendance = "—";
+  if (attendanceCount > 0) {
+    attendance = Math.round(attendanceSum / attendanceCount) + "%";
   }
-
-  const weekStart = Date.now() - new Date().getDay() * 24 * 60 * 60 * 1000;
-  const sessionsThisWeek = sessions.filter(
-    (s) =>
-      teachingIds.includes(s.teaching_assignment_id) &&
-      new Date(s.starts_at).getTime() > weekStart,
-  ).length;
 
   const stats = [
     {
       label: "Total enrolled students",
-      value: String(studentIds.length),
+      value: String(students),
       note: "across " + myCourses.length + " courses",
     },
     {
-      label: "Pending submissions to grade",
-      value: String(pendingTotal),
-      note: "from " + submissions.length + " submissions",
+      label: "Groups you teach",
+      value: String(groupCount),
+      note: "lectures and labs",
     },
-    { label: "Avg. attendance", value: attendance + "%", note: "last 14 days" },
     {
-      label: "Sessions this week",
-      value: String(sessionsThisWeek),
-      note: "QR attendance sessions",
+      label: "Avg. attendance",
+      value: attendance,
+      note: "finished sessions this term",
+    },
+    {
+      label: "Courses this term",
+      value: String(myCourses.length),
+      note: myCourses.length > 0 ? myCourses[0].termLabel : "",
     },
   ];
 
-  let next: { info: CourseInfo; day: string; hour: number } | null = null;
+  // The next weekly meeting of one of my groups.
+  let next: {
+    info: BackendCourse;
+    day: string;
+    hour: number;
+    groupId: number;
+    kind: string;
+  } | null = null;
   let bestDistance = 99999;
   const now = new Date();
   const nowValue = now.getDay() * 24 + now.getHours() + now.getMinutes() / 60;
   myCourses.forEach((info) => {
-    info.offering.days.forEach((day) => {
-      let value = dayNames.indexOf(day) * 24 + info.offering.start_hour;
+    info.groups.forEach((group) => {
+      const day = dayShort(group.dayOfWeek);
+      const hour = hourNumber(group.startTime);
+      let value = dayNames.indexOf(day) * 24 + hour;
       if (value < nowValue) {
         value = value + 7 * 24;
       }
       if (value - nowValue < bestDistance) {
         bestDistance = value - nowValue;
-        next = { info: info, day: day, hour: info.offering.start_hour };
+        next = {
+          info: info,
+          day: day,
+          hour: hour,
+          groupId: group.groupId,
+          kind: groupTypeName(group.groupType) + " " + group.label,
+        };
       }
     });
   });
 
-  function getRoomName(roomId: number) {
-    const room = rooms.find((item) => item.id === roomId);
-    if (room === undefined) {
-      return "";
-    }
-    return room.name;
-  }
-
-  const activeTerm = terms.find((term) => term.status === "Active");
   let dateLine = now.toLocaleDateString("en-US", {
     weekday: "long",
     month: "long",
     day: "numeric",
   });
   let termLabel = "";
-  if (activeTerm !== undefined) {
-    const week = weekOfTerm(activeTerm.start_date, activeTerm.end_date);
-    termLabel = termName(activeTerm.term_type, activeTerm.academic_year);
-    dateLine = dateLine + " · Week " + week.week + " of " + termLabel;
+  if (myCourses.length > 0) {
+    termLabel = myCourses[0].termLabel;
+    dateLine = dateLine + " · " + termLabel;
   }
 
   const nextSession = next as {
-    info: CourseInfo;
+    info: BackendCourse;
     day: string;
     hour: number;
+    groupId: number;
+    kind: string;
   } | null;
 
   return (
@@ -247,9 +145,9 @@ function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
         </h1>
         {nextSession !== null && (
           <p className="dhome-intro">
-            Your next lecture is {nextSession.info.course.course_code} on{" "}
-            {nextSession.day} at {hourText(nextSession.hour)} and {pendingTotal}{" "}
-            submissions are waiting in your grading queue.
+            Your next class is {nextSession.info.course.course_code} (
+            {nextSession.kind}) on {nextSession.day} at{" "}
+            {hourText(nextSession.hour)}.
           </p>
         )}
 
@@ -273,13 +171,15 @@ function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
               {nextSession.info.course.title}
             </p>
             <p className="dhome-next-sub">
-              {getRoomName(nextSession.info.offering.room_id)} ·{" "}
-              {nextSession.day} {hourText(nextSession.hour)} ·{" "}
-              {countStudents(nextSession.info.offering.id)} students expected
+              {nextSession.kind} · {nextSession.day}{" "}
+              {hourText(nextSession.hour)} · {nextSession.info.enrolledCount}{" "}
+              students in the course
             </p>
             <button
               className="dhome-next-btn"
-              onClick={() => onNavigate("attendance")}
+              onClick={() =>
+                onNavigate("attendance?group=" + nextSession.groupId)
+              }
             >
               <Icon name="qr" size={20} />
               <span className="dhome-next-btn-text">
@@ -302,42 +202,60 @@ function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
               <span className="dhome-code">{info.course.course_code}</span>
               <h3 className="dhome-course-title">{info.course.title}</h3>
               <p className="dhome-course-sub">
-                {info.offering.days.join(" · ")}{" "}
-                {hourText(info.offering.start_hour)} ·{" "}
-                {getRoomName(info.offering.room_id)}
+                {info.groups
+                  .map(
+                    (g) =>
+                      groupTypeName(g.groupType) +
+                      " " +
+                      g.label +
+                      " " +
+                      dayShort(g.dayOfWeek) +
+                      " " +
+                      g.startTime,
+                  )
+                  .join(" · ")}
               </p>
               <p className="dhome-course-numbers">
                 <span>
-                  <b>{countStudents(info.offering.id)}</b> students
+                  <b>{info.enrolledCount}</b> students
                 </span>
                 <span>
-                  <b>{countPending(info.offering.id)}</b> to grade
+                  <b>{info.groups.length}</b> groups
                 </span>
               </p>
               <p className="dhome-progress-label">
-                Syllabus progress
+                Avg. attendance
                 <span className="dhome-progress-value">
-                  {info.offering.syllabus_progress}%
+                  {info.attendancePercent !== null
+                    ? Math.round(Number(info.attendancePercent)) + "%"
+                    : "—"}
                 </span>
               </p>
               <div className="dhome-progress">
                 <div
                   className="dhome-progress-fill"
-                  style={{ width: info.offering.syllabus_progress + "%" }}
+                  style={{
+                    width:
+                      info.attendancePercent !== null
+                        ? Number(info.attendancePercent) + "%"
+                        : "0%",
+                  }}
                 />
               </div>
               <div className="dhome-course-actions">
                 <button
                   className="dhome-course-btn"
-                  onClick={() => onNavigate("grades")}
+                  onClick={() => onNavigate("courses/" + info.offering.id)}
                 >
-                  <Icon name="grade" size={14} /> Gradebook
+                  <Icon name="book" size={14} /> Open course
                 </button>
                 <button
                   className="dhome-course-btn"
-                  onClick={() => onNavigate("quizzes")}
+                  onClick={() =>
+                    onNavigate("attendance?group=" + info.groups[0].groupId)
+                  }
                 >
-                  <Icon name="quiz" size={14} /> Manage Quizzes
+                  <Icon name="qr" size={14} /> Attendance
                 </button>
               </div>
             </article>
@@ -380,8 +298,8 @@ function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
           ))}
         </ul>
         <p className="dhome-alerts-note">
-          Alerts are generated from attendance, quiz performance and
-          AI-assistant activity across your courses.
+          Alerts are sample data for now: the backend has no alerts endpoint
+          yet.
         </p>
       </aside>
     </div>

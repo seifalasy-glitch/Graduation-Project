@@ -1,25 +1,27 @@
 import { useState } from "react";
 import { setFirstPassword } from "../../api";
 import { User } from "../../types";
+import { isStrongPassword, passwordRules } from "../../passwordRules";
 
 type SetPasswordProps = {
   user: User;
+  temporaryPassword: string;
   onDone: (user: User) => void;
 };
 
-function SetPassword({ user, onDone }: SetPasswordProps) {
+function SetPassword({ user, temporaryPassword, onDone }: SetPasswordProps) {
   const [password, setPassword] = useState("");
   const [confirm, setConfirm] = useState("");
   const [error, setError] = useState("");
   const [saving, setSaving] = useState(false);
 
   const mismatch = confirm.length > 0 && password !== confirm;
-  const valid = password.length >= 8 && password === confirm;
+  const valid = isStrongPassword(password) && password === confirm;
 
-  let strength = password.length * 10;
-  if (strength > 100) {
-    strength = 100;
-  }
+  const rules = passwordRules(password);
+  const strength =
+    (rules.filter((rule) => rule.pass).length / rules.length) * 100;
+  const missing = rules.filter((rule) => !rule.pass).map((rule) => rule.label);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
@@ -27,11 +29,14 @@ function SetPassword({ user, onDone }: SetPasswordProps) {
       return;
     }
     setSaving(true);
+    setError("");
     try {
-      const updated = await setFirstPassword(user.id, password);
+      const updated = await setFirstPassword(user, temporaryPassword, password);
       onDone(updated);
     } catch (err) {
-      setError("Couldn't save the new password, try again.");
+      if (err instanceof Error) {
+        setError(err.message);
+      }
       setSaving(false);
     }
   }
@@ -57,7 +62,11 @@ function SetPassword({ user, onDone }: SetPasswordProps) {
           style={{ width: strength + "%" }}
         />
       </div>
-      <p className="login-small">At least 8 characters</p>
+      <p className="login-small">
+        {password === "" || missing.length === 0
+          ? "At least 8 characters with an uppercase letter, a lowercase letter, a number and a symbol"
+          : "Missing: " + missing.join(", ")}
+      </p>
 
       <label className="login-label login-label-gap">Confirm Password</label>
       <input

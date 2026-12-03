@@ -13,7 +13,6 @@ const menuItems: MenuItem[] = [
   { id: "courses", label: "My Courses", icon: "book" },
   { id: "enroll", label: "Enroll in Courses", icon: "plus" },
   { id: "assignments", label: "Assignments", icon: "file" },
-  { id: "quizzes", label: "Quizzes", icon: "quiz" },
   { id: "grades", label: "My Grades", icon: "grade" },
   { id: "support", label: "Support", icon: "help" },
   { id: "settings", label: "Settings", icon: "settings" },

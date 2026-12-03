@@ -2,9 +2,9 @@ import { useState } from "react";
 import "./Settings.css";
 import "./Pages.css";
 import Icon from "./Icon";
-import Switch from "./Switch";
 import { changePasswordRequest, updateUser } from "../../api";
 import { User } from "../../types";
+import { isStrongPassword, passwordRules } from "../../passwordRules";
 
 type SettingsProps = {
   user: User;
@@ -14,19 +14,13 @@ type SettingsProps = {
 const sections = [
   { id: "profile", label: "Profile & Account", icon: "users" },
   { id: "security", label: "Security", icon: "shield" },
-  { id: "preferences", label: "App Preferences", icon: "settings" },
 ];
-
-function hasNumber(text: string) {
-  return text.split("").some((ch) => ch >= "0" && ch <= "9");
-}
 
 function Settings({ user, onUserChange }: SettingsProps) {
   const [section, setSection] = useState("profile");
 
   const [name, setName] = useState(user.name);
   const [email, setEmail] = useState(user.email);
-  const [photo, setPhoto] = useState("");
   const [profileMsg, setProfileMsg] = useState("");
   const [savingProfile, setSavingProfile] = useState(false);
 
@@ -37,29 +31,27 @@ function Settings({ user, onUserChange }: SettingsProps) {
   const [passwordError, setPasswordError] = useState("");
   const [savingPassword, setSavingPassword] = useState(false);
 
-  const [dark, setDark] = useState(false);
-  const [language, setLanguage] = useState("English");
-  const [notify, setNotify] = useState(true);
-  const [compact, setCompact] = useState(false);
 
-  const emailBad = !(email.includes("@") && email.endsWith(".edu"));
+  // Profile is read-only (API contract decision): only an admin can save it.
+  const isAdmin = user.role === "admin";
+
+  const emailBad = !(
+    email.includes("@") &&
+    (email.endsWith(".edu") || email.endsWith(".edu.eg"))
+  );
 
   const rules = [
-    { label: "8+ characters", pass: next.length >= 8 },
-    { label: "A number", pass: hasNumber(next) },
-    {
-      label: "Upper & lowercase",
-      pass: next !== next.toLowerCase() && next !== next.toUpperCase(),
-    },
+    ...passwordRules(next),
     { label: "Different from current", pass: next !== "" && next !== current },
   ];
   const score = rules.filter((rule) => rule.pass).length;
+  const passwordOk = isStrongPassword(next) && next !== current;
 
   let barColor = "#f79009";
-  if (score >= 2) {
+  if (score >= 3) {
     barColor = "#7f56d9";
   }
-  if (score === 4) {
+  if (score === rules.length) {
     barColor = "#12b76a";
   }
 
@@ -74,11 +66,13 @@ function Settings({ user, onUserChange }: SettingsProps) {
     setSavingProfile(true);
     setProfileMsg("");
     try {
-      const updated = await updateUser(user.id, { name: name, email: email });
+      const updated = await updateUser(user, { name: name, email: email });
       onUserChange(updated);
       setProfileMsg("Changes saved");
     } catch (err) {
-      setProfileMsg("Couldn't save, try again");
+      if (err instanceof Error) {
+        setProfileMsg(err.message);
+      }
     }
     setSavingProfile(false);
   }
@@ -88,7 +82,8 @@ function Settings({ user, onUserChange }: SettingsProps) {
     setPasswordMsg("");
     setPasswordError("");
     try {
-      await changePasswordRequest(user.id, current, next);
+      const updated = await changePasswordRequest(user, current, next);
+      onUserChange(updated);
       setPasswordMsg("Password updated");
       setCurrent("");
       setNext("");
@@ -100,11 +95,7 @@ function Settings({ user, onUserChange }: SettingsProps) {
     setSavingPassword(false);
   }
 
-  function handlePhoto(e: React.ChangeEvent<HTMLInputElement>) {
-    if (e.target.files && e.target.files.length > 0) {
-      setPhoto(URL.createObjectURL(e.target.files[0]));
-    }
-  }
+
 
   let roleLabel = "Admin";
   if (user.role === "doctor") {
@@ -149,45 +140,13 @@ function Settings({ user, onUserChange }: SettingsProps) {
                 </p>
               </div>
               <div className="settings-card-body">
-                <p className="field-label">Profile Picture</p>
-                <div className="settings-photo-row">
-                  <span className="settings-avatar">
-                    {photo !== "" ? (
-                      <img className="settings-avatar-img" src={photo} alt="" />
-                    ) : (
-                      initials
-                    )}
-                  </span>
-                  <label className="settings-drop">
-                    <span className="settings-drop-icon">
-                      <Icon name="upload" />
-                    </span>
-                    <span className="settings-drop-text">
-                      <span className="settings-drop-title">
-                        {photo !== ""
-                          ? "Photo ready — choose another to replace"
-                          : "Drag & drop a new photo"}
-                      </span>
-                      <span className="settings-drop-sub">
-                        or <b>browse</b> · PNG or JPG, square works best, up to
-                        5 MB
-                      </span>
-                    </span>
-                    <input
-                      className="hidden-input"
-                      type="file"
-                      accept="image/*"
-                      onChange={handlePhoto}
-                    />
-                  </label>
-                </div>
-
                 <div className="settings-two">
                   <div className="settings-col">
                     <label className="field-label">Full Name</label>
                     <input
                       className="input"
                       value={name}
+                      readOnly={!isAdmin}
                       onChange={(e) => setName(e.target.value)}
                     />
                   </div>
@@ -196,11 +155,12 @@ function Settings({ user, onUserChange }: SettingsProps) {
                     <input
                       className={emailBad ? "input bad" : "input"}
                       value={email}
+                      readOnly={!isAdmin}
                       onChange={(e) => setEmail(e.target.value)}
                     />
                     {emailBad && (
                       <p className="error-text">
-                        Use your university address ending in .edu
+                        Use your university email address
                       </p>
                     )}
                   </div>
@@ -213,15 +173,30 @@ function Settings({ user, onUserChange }: SettingsProps) {
               </div>
               <div className="settings-card-foot">
                 {profileMsg !== "" && (
-                  <span className="settings-saved">{profileMsg}</span>
+                  <span
+                    className={
+                      profileMsg === "Changes saved"
+                        ? "settings-saved"
+                        : "settings-saved settings-failed"
+                    }
+                  >
+                    {profileMsg}
+                  </span>
                 )}
-                <button
-                  className="btn-primary"
-                  disabled={name.trim() === "" || emailBad || savingProfile}
-                  onClick={handleSaveProfile}
-                >
-                  {savingProfile ? "Saving…" : "Save Changes"}
-                </button>
+                {isAdmin ? (
+                  <button
+                    className="btn-primary"
+                    disabled={name.trim() === "" || emailBad || savingProfile}
+                    onClick={handleSaveProfile}
+                  >
+                    {savingProfile ? "Saving…" : "Save Changes"}
+                  </button>
+                ) : (
+                  <span className="settings-card-desc">
+                    Your name and email are set by the admin. Ask the admin to
+                    change them.
+                  </span>
+                )}
               </div>
             </section>
           )}
@@ -264,9 +239,9 @@ function Settings({ user, onUserChange }: SettingsProps) {
                 />
 
                 <div className="settings-bars">
-                  {[0, 1, 2, 3].map((index) => (
+                  {rules.map((rule, index) => (
                     <span
-                      key={index}
+                      key={rule.label}
                       className="settings-bar"
                       style={{
                         backgroundColor: index < score ? barColor : "#f1f1ef",
@@ -294,75 +269,11 @@ function Settings({ user, onUserChange }: SettingsProps) {
                 )}
                 <button
                   className="btn-primary"
-                  disabled={current === "" || score < 4 || savingPassword}
+                  disabled={current === "" || !passwordOk || savingPassword}
                   onClick={handleSavePassword}
                 >
                   {savingPassword ? "Updating…" : "Update Password"}
                 </button>
-              </div>
-            </section>
-          )}
-
-          {section === "preferences" && (
-            <section className="card">
-              <div className="settings-card-head">
-                <h2 className="settings-card-title">App Preferences</h2>
-                <p className="settings-card-desc">
-                  Personalize how EduSync looks and behaves on this device.
-                </p>
-              </div>
-              <div className="settings-card-body">
-                <p className="settings-small-title">System preferences</p>
-                <div className="settings-row">
-                  <p className="settings-row-title">Enable Dark Mode</p>
-                  <p className="settings-row-desc">
-                    Switch to a darker interface for low-light environments.
-                  </p>
-                  <span className="settings-row-control">
-                    <Switch on={dark} onChange={setDark} />
-                  </span>
-                </div>
-                <div className="settings-row">
-                  <p className="settings-row-title">Language Selection</p>
-                  <p className="settings-row-desc">
-                    Choose the display language for menus and notifications.
-                  </p>
-                  <span className="settings-row-control">
-                    <select
-                      className="settings-select"
-                      value={language}
-                      onChange={(e) => setLanguage(e.target.value)}
-                    >
-                      <option>English</option>
-                      <option value="Arabic">Arabic — العربية</option>
-                    </select>
-                  </span>
-                </div>
-                <div className="settings-row">
-                  <p className="settings-row-title">Email notifications</p>
-                  <p className="settings-row-desc">
-                    Deadlines, grade releases, and announcements.
-                  </p>
-                  <span className="settings-row-control">
-                    <Switch on={notify} onChange={setNotify} />
-                  </span>
-                </div>
-                <div className="settings-row last">
-                  <p className="settings-row-title">Compact tables</p>
-                  <p className="settings-row-desc">
-                    Show more rows by reducing table spacing.
-                  </p>
-                  <span className="settings-row-control">
-                    <Switch on={compact} onChange={setCompact} />
-                  </span>
-                </div>
-                {(dark || language === "Arabic") && (
-                  <p className="settings-note">
-                    {dark ? "Dark mode" : "Arabic (RTL) layout"} will be
-                    available in an upcoming release. Your preference has been
-                    noted.
-                  </p>
-                )}
               </div>
             </section>
           )}
