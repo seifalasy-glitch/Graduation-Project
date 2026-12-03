@@ -1,54 +1,56 @@
 import { useEffect, useState } from "react";
+import { useSearchParams } from "react-router-dom";
 import "./AttendanceLive.css";
 import Icon from "../Shared_components/Icon";
 import {
-  getCourses,
-  getEnrollments,
-  getGroups,
-  getMemberships,
-  getOfferings,
+  getMyTeachingGroups,
   getRooms,
-  getTeachingAssignments,
-  getUsers,
-} from "../../academicApi";
-import {
-  addAttendanceChange,
-  addQrChallenge,
-  addRecord,
-  addSession,
-  getSessionRecords,
-  updateSession,
-} from "../../learningApi";
-import {
-  AttendanceRecord,
-  AttendanceSession,
-  Course,
-  CourseOffering,
-  Enrollment,
-  GroupMembership,
   Room,
-  StudentGroup,
-  TeachingAssignment,
-  User,
-} from "../../types";
+  TeachingGroup,
+} from "../../backendAcademic";
+import {
+  AttendanceMethod,
+  AttendanceSession,
+  AttendanceStatus,
+  finishSession,
+  getQr,
+  getRoster,
+  getSession,
+  markStudent,
+  QrChallenge,
+  RosterEntry,
+  startSession,
+} from "../../backendAttendance";
+import { errorText } from "../../backendApi";
+import { groupTypeName } from "../../courseHelpers";
+import { User } from "../../types";
+
+// Live QR attendance on the real backend (API contract "Attendance"):
+// POST /attendance/sessions → GET .../qr every 30 s → students scan →
+// GET .../roster to see who checked in → PUT .../records for manual marks →
+// POST .../finish.
+// Students enter the code (the QR token) on their "Scan Attendance QR" sheet.
 
 type AttendanceLiveProps = {
   user: User;
   onExit: () => void;
 };
 
-const ROTATE = 10;
-
-const networks = [
+const methods: { id: AttendanceMethod; name: string; note: string }[] = [
   {
-    id: "campus",
-    name: "Campus Wi-Fi",
-    note: "Students verify via eduroam. Recommended.",
+    id: "LOCAL_WIFI_QR",
+    name: "QR · in the room's Wi-Fi",
+    note: "The student's phone must be on the room's network (Campus Wi-Fi rooms with a subnet).",
   },
   {
-    id: "router",
-    name: "Local Router",
-    note: "Offline mode via classroom hotspot. Syncs after session.",
+    id: "INTERNET_QR",
+    name: "QR · any network",
+    note: "Students can scan from any network.",
+  },
+  {
+    id: "MANUAL",
+    name: "Manual only",
+    note: "No QR, you mark every student yourself.",
   },
 ];
 
@@ -57,174 +59,161 @@ function twoDigits(value: number) {
 }
 
 function clock(seconds: number) {
+  if (seconds < 0) {
+    seconds = 0;
+  }
   return twoDigits(Math.floor(seconds / 60)) + ":" + twoDigits(seconds % 60);
 }
 
+function methodName(id: string) {
+  const found = methods.find((m) => m.id === id);
+  return found !== undefined ? found.name : id;
+}
+
+function initials(name: string) {
+  return name
+    .split(" ")
+    .map((part) => part[0])
+    .join("")
+    .slice(0, 2);
+}
+
 function AttendanceLive({ user, onExit }: AttendanceLiveProps) {
+  const [searchParams] = useSearchParams();
   const [stage, setStage] = useState("setup");
-  const [groups, setGroups] = useState<StudentGroup[]>([]);
-  const [offerings, setOfferings] = useState<CourseOffering[]>([]);
-  const [courses, setCourses] = useState<Course[]>([]);
+  const [teaching, setTeaching] = useState<TeachingGroup[]>([]);
   const [rooms, setRooms] = useState<Room[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
-  const [memberships, setMemberships] = useState<GroupMembership[]>([]);
-  const [teaching, setTeaching] = useState<TeachingAssignment[]>([]);
   const [groupId, setGroupId] = useState(0);
   const [roomId, setRoomId] = useState(0);
-  const [network, setNetwork] = useState("campus");
+  const [method, setMethod] = useState<AttendanceMethod>("INTERNET_QR");
+  const [qrMinutes, setQrMinutes] = useState("10");
+  const [lateMinutes, setLateMinutes] = useState("15");
   const [session, setSession] = useState<AttendanceSession | null>(null);
-  const [records, setRecords] = useState<AttendanceRecord[]>([]);
-  const [elapsed, setElapsed] = useState(0);
+  const [roster, setRoster] = useState<RosterEntry[]>([]);
+  const [qr, setQr] = useState<QrChallenge | null>(null);
+  const [now, setNow] = useState(Date.now());
   const [search, setSearch] = useState("");
+  const [ending, setEnding] = useState(false);
+  const [markAbsent, setMarkAbsent] = useState(false);
+  const [absentMarked, setAbsentMarked] = useState(0);
   const [error, setError] = useState("");
 
   useEffect(() => {
     async function loadData() {
       try {
-        const allTeaching = await getTeachingAssignments();
-        const myTeaching = allTeaching.filter(
-          (t) => t.doctor_user_id === user.id,
-        );
-        setTeaching(myTeaching);
-        const mine = myTeaching.map((t) => t.group_id);
-        const allGroups = await getGroups();
-        const myGroups = allGroups.filter((g) => mine.includes(g.id));
-        setGroups(myGroups);
-        setOfferings(await getOfferings());
-        setCourses(await getCourses());
+        const list = await getMyTeachingGroups();
+        setTeaching(list);
+        const wanted = Number(searchParams.get("group"));
+        if (list.some((t) => t.group.groupId === wanted)) {
+          setGroupId(wanted);
+        } else if (list.length > 0) {
+          setGroupId(list[0].group.groupId);
+        }
         const roomList = await getRooms();
         setRooms(roomList);
-        setUsers(await getUsers());
-        setEnrollments(await getEnrollments());
-        setMemberships(await getMemberships());
-        if (myGroups.length > 0) {
-          setGroupId(myGroups[0].id);
-        }
         if (roomList.length > 0) {
-          setRoomId(roomList[0].id);
+          setRoomId(roomList[0].roomId);
         }
       } catch (err) {
-        setError("Can't load your sections. Did you run: npm run server ?");
+        setError(errorText(err));
       }
     }
     loadData();
-  }, [user.id]);
+  }, [user.id, searchParams]);
 
+  const liveId = session !== null ? session.sessionId : 0;
+
+  // While live: a clock every second, and the session + roster every 3 seconds.
   useEffect(() => {
-    if (stage !== "live" || session === null) {
+    if (stage !== "live" || liveId === 0) {
       return;
     }
-    const sessionId = session.id;
-    const timer = setInterval(() => {
-      setElapsed((value) => value + 1);
-    }, 1000);
+    const sessionId = liveId;
+    const timer = setInterval(() => setNow(Date.now()), 1000);
     const poll = setInterval(async () => {
       try {
-        setRecords(await getSessionRecords(sessionId));
+        setSession(await getSession(sessionId));
+        setRoster(await getRoster(sessionId));
       } catch (err) {
-        setError("Lost connection to the server.");
+        setError(errorText(err));
       }
     }, 3000);
     return () => {
       clearInterval(timer);
       clearInterval(poll);
     };
-  }, [stage, session]);
+  }, [stage, liveId]);
 
-  function getGroupTitle(id: number) {
-    const group = groups.find((g) => g.id === id);
-    if (group === undefined) {
+  const qrOpen = session !== null && session.state === "QR_OPEN";
+  const qrExpired = qr === null || new Date(qr.expiresAt).getTime() <= now;
+
+  // Ask for a new QR code when the old one expires (every 30 s).
+  useEffect(() => {
+    if (stage !== "live" || liveId === 0 || !qrOpen || !qrExpired) {
+      return;
+    }
+    async function loadQr() {
+      try {
+        setQr(await getQr(liveId));
+      } catch (err) {
+        setQr(null);
+      }
+    }
+    loadQr();
+  }, [stage, liveId, qrOpen, qrExpired]);
+
+  const chosen = teaching.find((t) => t.group.groupId === groupId);
+  const room = rooms.find((r) => r.roomId === roomId);
+
+  function title() {
+    if (chosen === undefined) {
       return "";
     }
-    const offering = offerings.find((o) => o.id === group.offering_id);
-    const course = courses.find(
-      (c) => offering !== undefined && c.id === offering.course_id,
+    return (
+      chosen.courseCode +
+      " · " +
+      chosen.courseTitle +
+      " — " +
+      groupTypeName(chosen.group.groupType) +
+      " " +
+      chosen.group.label
     );
-    if (course === undefined) {
-      return group.label;
-    }
-    return course.course_code + " · " + course.title;
   }
 
-  const groupMembers = memberships.filter((m) => m.group_id === groupId);
-  const total = groupMembers.length;
-  const presentIds = records
-    .filter((r) => r.status !== "absent")
-    .map((r) => r.enrollment_id);
-  const present = presentIds.length;
-  const manualCount = records.filter((r) => r.method === "manual").length;
-  const room = rooms.find((r) => r.id === roomId);
-  const roomName = room !== undefined ? room.name : "";
-
-  const notCheckedIn: { enrollmentId: number; student: User }[] = [];
-  groupMembers.forEach((m) => {
-    const enrollment = enrollments.find((e) => e.id === m.enrollment_id);
-    const student = users.find(
-      (u) => enrollment !== undefined && u.id === enrollment.student_user_id,
-    );
-    if (student !== undefined && !presentIds.includes(m.enrollment_id)) {
-      notCheckedIn.push({ enrollmentId: m.enrollment_id, student: student });
-    }
-  });
-  const text = search.trim().toLowerCase();
-  const results = notCheckedIn.filter((item) =>
-    (item.student.name + item.student.university_id)
-      .toLowerCase()
-      .includes(text),
-  );
+  const roomOk =
+    method !== "LOCAL_WIFI_QR" ||
+    (room !== undefined && room.subnet !== null && room.subnet !== "");
 
   async function handleLaunch() {
     setError("");
     try {
-      const now = new Date();
-      const assignment = teaching.find((t) => t.group_id === groupId);
-      const saved = await addSession({
-        group_id: groupId,
-        room_id: roomId,
-        teaching_assignment_id: assignment !== undefined ? assignment.id : 0,
-        method: network,
-        starts_at: now.toISOString(),
-        ends_at: new Date(now.getTime() + 90 * 60000).toISOString(),
-        state: "open",
-      });
-      await addQrChallenge({
-        session_id: saved.id,
-        token_hash: "mock-" + saved.id + "-0",
-        expires_at: new Date(now.getTime() + (ROTATE + 5) * 1000).toISOString(),
+      const saved = await startSession({
+        groupId: groupId,
+        roomId: roomId === 0 ? null : roomId,
+        method: method,
+        qrWindowMinutes: Number(qrMinutes),
+        lateAfterMinutes: lateMinutes.trim() === "" ? null : Number(lateMinutes),
       });
       setSession(saved);
-      setRecords([]);
-      setElapsed(0);
+      setRoster(await getRoster(saved.sessionId));
+      setQr(null);
+      setNow(Date.now());
       setStage("live");
     } catch (err) {
-      setError("Couldn't start the session, try again.");
+      setError(errorText(err));
     }
   }
 
-  async function handleManual(enrollmentId: number) {
+  async function handleMark(enrollmentId: number, status: AttendanceStatus) {
     if (session === null) {
       return;
     }
+    setError("");
     try {
-      const saved = await addRecord({
-        session_id: session.id,
-        enrollment_id: enrollmentId,
-        status: "present",
-        method: "manual",
-        marked_at: new Date().toISOString(),
-      });
-      await addAttendanceChange({
-        record_id: saved.id,
-        doctor_user_id: user.id,
-        old_status: "absent",
-        new_status: "present",
-        reason_code: "manual_override",
-        changed_at: new Date().toISOString(),
-      });
-      setRecords([...records, saved]);
+      await markStudent(session.sessionId, enrollmentId, status);
+      setRoster(await getRoster(session.sessionId));
     } catch (err) {
-      setError("Couldn't mark the student, try again.");
+      setError(errorText(err));
     }
   }
 
@@ -232,66 +221,62 @@ function AttendanceLive({ user, onExit }: AttendanceLiveProps) {
     if (session === null) {
       return;
     }
+    setError("");
     try {
-      const latest = await getSessionRecords(session.id);
-      const marked = latest.map((r) => r.enrollment_id);
-      for (const member of groupMembers) {
-        if (!marked.includes(member.enrollment_id)) {
-          await addRecord({
-            session_id: session.id,
-            enrollment_id: member.enrollment_id,
-            status: "absent",
-            method: "",
-            marked_at: "",
-          });
-        }
-      }
-      await updateSession(session.id, {
-        state: "closed",
-        ends_at: new Date().toISOString(),
-      });
-      setRecords(latest);
+      const result = await finishSession(session.sessionId, markAbsent);
+      setSession(result.session);
+      setAbsentMarked(result.absentMarkedCount);
+      setRoster(await getRoster(session.sessionId));
+      setEnding(false);
       setStage("done");
     } catch (err) {
-      setError("Couldn't save the ledger, try again.");
+      setError(errorText(err));
     }
   }
 
-  const seed = Math.floor(elapsed / ROTATE);
-
-  useEffect(() => {
-    if (stage !== "live" || session === null || seed === 0) {
-      return;
-    }
-    const expires = new Date(Date.now() + (ROTATE + 5) * 1000);
-    addQrChallenge({
-      session_id: session.id,
-      token_hash: "mock-" + session.id + "-" + seed,
-      expires_at: expires.toISOString(),
-    }).catch(() => setError("Lost connection to the server."));
-  }, [seed, stage, session]);
-  const secondsLeft = ROTATE - (elapsed % ROTATE);
-  const cells: { r: number; c: number }[] = [];
-  for (let r = 0; r < 25; r++) {
-    for (let c = 0; c < 25; c++) {
-      const inFinder =
-        (r < 7 && c < 7) || (r < 7 && c > 17) || (r > 17 && c < 7);
-      if (!inFinder && (r * 7 + c * 13 + seed * 5 + r * c) % 3 === 0) {
-        cells.push({ r: r, c: c });
-      }
-    }
-  }
-
+  const total = roster.length;
+  const checkedIn = roster.filter(
+    (r) => r.status === "PRESENT" || r.status === "LATE",
+  ).length;
+  const unmarked = roster.filter((r) => r.status === null);
+  const text = search.trim().toLowerCase();
+  const results = unmarked.filter((r) =>
+    (r.student.fullName + r.student.universityId).toLowerCase().includes(text),
+  );
   let rate = 0;
   if (total > 0) {
-    rate = Math.round((present / total) * 100);
+    rate = Math.round((checkedIn / total) * 100);
+  }
+
+  let elapsed = 0;
+  if (session !== null) {
+    elapsed = Math.floor((now - new Date(session.startsAt).getTime()) / 1000);
+  }
+  let secondsLeft = 0;
+  if (qr !== null) {
+    secondsLeft = Math.ceil((new Date(qr.expiresAt).getTime() - now) / 1000);
+    if (secondsLeft < 0) {
+      secondsLeft = 0;
+    }
+  }
+  let windowLeft = 0;
+  if (session !== null && session.qrWindowEndsAt !== null) {
+    windowLeft = Math.floor(
+      (new Date(session.qrWindowEndsAt).getTime() - now) / 1000,
+    );
+  }
+
+  // The code the students enter (it is also drawn as a QR picture).
+  let code = "";
+  if (qr !== null) {
+    code = qr.token;
   }
 
   if (stage === "setup") {
     return (
       <div className="live-backdrop">
         <div className="live-dialog">
-          <p className="live-small">{getGroupTitle(groupId)}</p>
+          <p className="live-small">{title()}</p>
           <h2 className="live-title">Start Live QR Attendance</h2>
           <button className="live-close" onClick={onExit}>
             ✕
@@ -299,47 +284,29 @@ function AttendanceLive({ user, onExit }: AttendanceLiveProps) {
 
           {error !== "" && <p className="msg-error">{error}</p>}
 
-          <p className="live-legend">Select Section</p>
+          <p className="live-legend">Select Group</p>
           <select
             className="input"
             value={groupId}
             onChange={(e) => setGroupId(Number(e.target.value))}
           >
-            {groups.map((group) => (
-              <option key={group.id} value={group.id}>
-                {getGroupTitle(group.id)} — {group.label}
+            {teaching.map((item) => (
+              <option key={item.group.groupId} value={item.group.groupId}>
+                {item.courseCode} · {groupTypeName(item.group.groupType)}{" "}
+                {item.group.label} ({item.group.memberCount} students)
               </option>
             ))}
           </select>
 
-          <p className="live-legend">Select Room</p>
-          {rooms.slice(0, 3).map((item) => (
+          <p className="live-legend">Attendance Method</p>
+          {methods.map((item) => (
             <button
               key={item.id}
-              className={roomId === item.id ? "live-option on" : "live-option"}
-              onClick={() => setRoomId(item.id)}
+              className={method === item.id ? "live-option on" : "live-option"}
+              onClick={() => setMethod(item.id)}
             >
               <span className="live-radio">
-                {roomId === item.id && <span className="live-radio-dot" />}
-              </span>
-              <span className="live-option-text">
-                <b>{item.name}</b>
-                <span>
-                  {item.building} · capacity {item.capacity}
-                </span>
-              </span>
-            </button>
-          ))}
-
-          <p className="live-legend">Network Mode</p>
-          {networks.map((item) => (
-            <button
-              key={item.id}
-              className={network === item.id ? "live-option on" : "live-option"}
-              onClick={() => setNetwork(item.id)}
-            >
-              <span className="live-radio">
-                {network === item.id && <span className="live-radio-dot" />}
+                {method === item.id && <span className="live-radio-dot" />}
               </span>
               <span className="live-option-text">
                 <b>{item.name}</b>
@@ -348,13 +315,65 @@ function AttendanceLive({ user, onExit }: AttendanceLiveProps) {
             </button>
           ))}
 
+          <p className="live-legend">Room</p>
+          <select
+            className="input"
+            value={roomId}
+            onChange={(e) => setRoomId(Number(e.target.value))}
+          >
+            <option value={0}>No room</option>
+            {rooms.map((item) => (
+              <option key={item.roomId} value={item.roomId}>
+                {item.name} · {item.building} ·{" "}
+                {item.networkMode === "CAMPUS_WIFI"
+                  ? "Campus Wi-Fi " + (item.subnet !== null ? item.subnet : "")
+                  : "Local router"}
+              </option>
+            ))}
+          </select>
+          {!roomOk && (
+            <p className="error-text">
+              "In the room's Wi-Fi" needs a Campus Wi-Fi room (it has a subnet).
+            </p>
+          )}
+
+          {method !== "MANUAL" && (
+            <div className="live-fields">
+              <div className="live-field">
+                <p className="live-legend">QR window (minutes)</p>
+                <input
+                  className="input"
+                  type="number"
+                  min={1}
+                  value={qrMinutes}
+                  onChange={(e) => setQrMinutes(e.target.value)}
+                />
+              </div>
+              <div className="live-field right">
+                <p className="live-legend">Late after (minutes)</p>
+                <input
+                  className="input"
+                  type="number"
+                  min={0}
+                  value={lateMinutes}
+                  placeholder="empty = never late"
+                  onChange={(e) => setLateMinutes(e.target.value)}
+                />
+              </div>
+            </div>
+          )}
+
           <div className="live-actions">
             <button className="btn-ghost" onClick={onExit}>
               Cancel
             </button>
             <button
               className="btn-primary"
-              disabled={groupId === 0}
+              disabled={
+                groupId === 0 ||
+                !roomOk ||
+                (method !== "MANUAL" && !(Number(qrMinutes) >= 1))
+              }
               onClick={handleLaunch}
             >
               <Icon name="qr" />
@@ -366,7 +385,7 @@ function AttendanceLive({ user, onExit }: AttendanceLiveProps) {
     );
   }
 
-  if (stage === "live") {
+  if (stage === "live" && session !== null) {
     return (
       <div className="live-screen">
         <header className="live-header">
@@ -374,13 +393,13 @@ function AttendanceLive({ user, onExit }: AttendanceLiveProps) {
             <span className="live-pill-dot" />
             LIVE
           </span>
-          <b className="live-course">{getGroupTitle(groupId)}</b>
+          <b className="live-course">{title()}</b>
           <span className="muted">
-            · {roomName} ·{" "}
-            {network === "campus" ? "Campus Wi-Fi" : "Local Router"}
+            · {room !== undefined ? room.name : "No room"} ·{" "}
+            {methodName(session.method)}
           </span>
           <span className="live-timer">{clock(elapsed)}</span>
-          <button className="btn-ghost live-end" onClick={handleEnd}>
+          <button className="btn-ghost live-end" onClick={() => setEnding(true)}>
             End Session
           </button>
         </header>
@@ -388,59 +407,48 @@ function AttendanceLive({ user, onExit }: AttendanceLiveProps) {
         {error !== "" && <p className="msg-error">{error}</p>}
 
         <section className="live-projector">
-          <p className="live-instruction">
-            Open <b>EduSync</b> on your phone and scan to check in
-          </p>
-          <div className="live-qr-row">
-            <svg
-              className="live-qr"
-              viewBox="-1 -1 27 27"
-              shapeRendering="crispEdges"
-            >
-              {cells.map((cell) => (
-                <rect
-                  key={cell.r + "-" + cell.c}
-                  x={cell.c}
-                  y={cell.r}
-                  width={1}
-                  height={1}
-                />
-              ))}
-              {[
-                [0, 0],
-                [0, 18],
-                [18, 0],
-              ].map((pos) => (
-                <g key={pos[0] + "-" + pos[1]}>
-                  <rect
-                    x={pos[1] + 0.5}
-                    y={pos[0] + 0.5}
-                    width={6}
-                    height={6}
-                    rx={1.2}
-                    fill="none"
-                    stroke="#1f2328"
-                    strokeWidth={1}
+          {qrOpen ? (
+            <div>
+              <p className="live-instruction">
+                Open EduSync → Scan Attendance QR, and enter this code
+              </p>
+              <div className="live-qr-row">
+                {qr !== null && !qrExpired ? (
+                  <img
+                    className="live-qr"
+                    alt="Attendance QR code"
+                    src={
+                      "https://api.qrserver.com/v1/create-qr-code/?size=360x360&data=" +
+                      encodeURIComponent(code)
+                    }
                   />
-                  <rect
-                    x={pos[1] + 2}
-                    y={pos[0] + 2}
-                    width={3}
-                    height={3}
-                    rx={0.6}
-                  />
-                </g>
-              ))}
-            </svg>
-            <p className="live-rotate">
-              Rotating QR · new code in <b>{secondsLeft}s</b>
+                ) : (
+                  <p className="live-rotate">Getting a new code…</p>
+                )}
+                <p className="live-rotate">
+                  Rotating QR · new code in <b>{secondsLeft}s</b> · QR closes in{" "}
+                  <b>{clock(windowLeft)}</b>
+                </p>
+                {qr !== null && (
+                  <button
+                    className="btn-ghost btn-small"
+                    onClick={() => navigator.clipboard.writeText(code)}
+                  >
+                    Copy attendance code
+                  </button>
+                )}
+              </div>
+            </div>
+          ) : (
+            <p className="live-instruction">
+              The QR window is closed. Mark the remaining students by hand.
             </p>
-          </div>
+          )}
           <div className="live-count">
             <p className="live-count-row">
-              <span className="live-count-label">Present</span>
+              <span className="live-count-label">Checked in</span>
               <span className="live-count-value">
-                {present}
+                {checkedIn}
                 <span className="live-count-total"> / {total}</span>
               </span>
             </p>
@@ -450,14 +458,17 @@ function AttendanceLive({ user, onExit }: AttendanceLiveProps) {
                 style={{ width: rate + "%" }}
               />
             </div>
-            <p className="live-count-pct">{rate}% checked in</p>
+            <p className="live-count-pct">
+              {rate}% · {session.lateCount} late · {session.absentCount} absent
+            </p>
           </div>
         </section>
 
         <aside className="live-manual">
-          <h2 className="live-manual-title">Manual Override</h2>
+          <h2 className="live-manual-title">Manual Marking</h2>
           <p className="live-manual-text">
-            For students whose scan failed. Overrides are logged in the ledger.
+            For students whose scan failed. Manual marks are saved with the
+            method "manual".
           </p>
           <label className="live-search">
             <Icon name="search" />
@@ -468,25 +479,28 @@ function AttendanceLive({ user, onExit }: AttendanceLiveProps) {
               onChange={(e) => setSearch(e.target.value)}
             />
           </label>
-          <p className="live-manual-label">Not yet checked in</p>
+          <p className="live-manual-label">Not marked yet · {unmarked.length}</p>
           <ul className="live-manual-list">
             {results.map((item) => (
               <li key={item.enrollmentId} className="live-manual-row">
                 <span className="live-avatar">
-                  {item.student.name
-                    .split(" ")
-                    .map((part) => part[0])
-                    .join("")}
+                  {initials(item.student.fullName)}
                 </span>
                 <span className="live-manual-name">
-                  <b>{item.student.name}</b>
-                  <span>{item.student.university_id}</span>
+                  <b>{item.student.fullName}</b>
+                  <span>{item.student.universityId}</span>
                 </span>
                 <button
                   className="live-mark"
-                  onClick={() => handleManual(item.enrollmentId)}
+                  onClick={() => handleMark(item.enrollmentId, "PRESENT")}
                 >
-                  Mark Present (Manual)
+                  Present
+                </button>
+                <button
+                  className="live-mark late"
+                  onClick={() => handleMark(item.enrollmentId, "LATE")}
+                >
+                  Late
                 </button>
               </li>
             ))}
@@ -495,22 +509,51 @@ function AttendanceLive({ user, onExit }: AttendanceLiveProps) {
             )}
           </ul>
         </aside>
+
+        {ending && (
+          <div>
+            <div className="overlay" onClick={() => setEnding(false)} />
+            <div className="modal">
+              <div className="modal-head">
+                <h2 className="modal-title">End this session?</h2>
+                <p className="section-desc">
+                  {unmarked.length} students are not marked.
+                </p>
+              </div>
+              <div className="modal-body">
+                <label className="live-check">
+                  <input
+                    className="checkbox"
+                    type="checkbox"
+                    checked={markAbsent}
+                    onChange={(e) => setMarkAbsent(e.target.checked)}
+                  />{" "}
+                  Mark everyone not checked in as absent ({unmarked.length})
+                </label>
+                <p className="live-small live-check-note">
+                  If you leave it off, they stay unmarked (they still count as
+                  absent for warnings).
+                </p>
+              </div>
+              <div className="modal-foot">
+                <button className="btn-ghost" onClick={() => setEnding(false)}>
+                  Cancel
+                </button>
+                <button className="btn-primary" onClick={handleEnd}>
+                  End Session
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
     );
   }
 
-  const late = records.filter(
-    (r) =>
-      r.status !== "absent" &&
-      session !== null &&
-      new Date(r.marked_at).getTime() - new Date(session.starts_at).getTime() >
-        10 * 60000,
-  ).length;
-
   const summary = [
-    { label: "Present", value: present + "/" + total },
-    { label: "Attendance rate", value: rate + "%" },
-    { label: "Manual overrides", value: String(manualCount) },
+    { label: "Present", value: String(session !== null ? session.presentCount : 0) },
+    { label: "Late", value: String(session !== null ? session.lateCount : 0) },
+    { label: "Absent", value: String(session !== null ? session.absentCount : 0) },
     { label: "Session length", value: clock(elapsed > 0 ? elapsed : 1) },
   ];
 
@@ -520,9 +563,9 @@ function AttendanceLive({ user, onExit }: AttendanceLiveProps) {
         <span className="live-done-icon">
           <Icon name="check" size={24} />
         </span>
-        <h1 className="live-done-title">Attendance Ledger Saved</h1>
+        <h1 className="live-done-title">Attendance Saved</h1>
         <p className="live-done-sub">
-          {getGroupTitle(groupId)} · {roomName} ·{" "}
+          {title()} ·{" "}
           {new Date().toLocaleDateString("en-US", {
             weekday: "long",
             month: "long",
@@ -539,34 +582,25 @@ function AttendanceLive({ user, onExit }: AttendanceLiveProps) {
         </div>
         <ul className="live-done-list">
           <li>
-            <span>Absent</span>
-            <b>{total - present} students · notified automatically</b>
+            <span>Marked absent when ending</span>
+            <b>{absentMarked} students</b>
           </li>
           <li>
-            <span>Late check-ins (after 10 min)</span>
-            <b>{late}</b>
+            <span>Still unmarked</span>
+            <b>{session !== null ? session.unmarkedCount : 0}</b>
           </li>
           <li>
-            <span>QR tokens issued</span>
-            <b>
-              {seed + 1} · rotated every {ROTATE}s
-            </b>
-          </li>
-          <li>
-            <span>Ledger ID</span>
-            <b>
-              ATT-{session !== null ? session.id : 0}-
-              {new Date().toISOString().slice(0, 10)}
-            </b>
+            <span>Session ID</span>
+            <b>{session !== null ? session.sessionId : 0}</b>
           </li>
         </ul>
+        <p className="live-small">
+          You can correct a mark later from the course's Attendance Sessions
+          tab.
+        </p>
         <div className="live-done-actions">
           <button className="btn-primary live-return" onClick={onExit}>
             Return to Dashboard <Icon name="arrow" />
-          </button>
-          <button className="btn-ghost">
-            <Icon name="download" />
-            Export CSV
           </button>
         </div>
       </div>

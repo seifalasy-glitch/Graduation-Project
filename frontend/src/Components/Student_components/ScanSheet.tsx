@@ -1,111 +1,61 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import Icon from "../Shared_components/Icon";
-import {
-  addRecord,
-  getQrChallenges,
-  getRecords,
-  getSessions,
-} from "../../learningApi";
-import { CourseInfo } from "../../courseHelpers";
-import { Enrollment, GroupMembership } from "../../types";
+import { checkIn } from "../../backendAttendance";
+import { errorCode, errorText } from "../../backendApi";
 import { timeText } from "../../format";
 
+// Real backend: POST /attendance/check-in with the QR token.
+// The student is already signed in, pastes the code the doctor's screen shows
+// (the scan link or the code itself) and presses "Check in".
+
 type ScanSheetProps = {
-  enrollments: Enrollment[];
-  memberships: GroupMembership[];
-  courses: CourseInfo[];
   onClose: () => void;
   onSuccess: (course: string) => void;
 };
 
-function ScanSheet({
-  enrollments,
-  memberships,
-  courses,
-  onClose,
-  onSuccess,
-}: ScanSheetProps) {
-  const [phase, setPhase] = useState("checking");
-  const [course, setCourse] = useState("");
-  const [time, setTime] = useState("");
-  const [attempt, setAttempt] = useState(0);
+// Takes the token out of a pasted link, or returns the text as it is.
+function tokenFrom(text: string) {
+  const clean = text.trim();
+  const mark = clean.indexOf("token=");
+  if (mark === -1) {
+    return clean;
+  }
+  return decodeURIComponent(clean.slice(mark + 6));
+}
 
-  useEffect(() => {
-    // ASSUMPTION A20: there is no camera or QR reader, scanning checks the student into the open session if its latest QR challenge has not expired.
-    async function checkIn() {
-      setPhase("checking");
-      try {
-        const sessions = await getSessions();
-        const records = await getRecords();
-        const now = Date.now();
-        const open = sessions.find((session) => {
-          if (session.state !== "open") {
-            return false;
-          }
-          if (new Date(session.ends_at).getTime() < now) {
-            return false;
-          }
-          return memberships.some(
-            (m) =>
-              m.group_id === session.group_id &&
-              enrollments.some((e) => e.id === m.enrollment_id),
-          );
-        });
-        if (open === undefined) {
-          setPhase("expired");
-          return;
-        }
-        const challenges = await getQrChallenges(open.id);
-        const valid = challenges.some(
-          (c) => new Date(c.expires_at).getTime() >= now,
-        );
-        if (!valid) {
-          setPhase("expired");
-          return;
-        }
-        const membership = memberships.find(
-          (m) =>
-            m.group_id === open.group_id &&
-            enrollments.some((e) => e.id === m.enrollment_id),
-        );
-        if (membership === undefined) {
-          setPhase("expired");
-          return;
-        }
-        const enrollment = enrollments.find(
-          (e) => e.id === membership.enrollment_id,
-        );
-        const info = courses.find(
-          (c) =>
-            enrollment !== undefined &&
-            c.offering.id === enrollment.offering_id,
-        );
-        const already = records.some(
-          (r) =>
-            r.session_id === open.id &&
-            r.enrollment_id === membership.enrollment_id,
-        );
-        const marked = new Date().toISOString();
-        if (!already) {
-          await addRecord({
-            session_id: open.id,
-            enrollment_id: membership.enrollment_id,
-            status: "present",
-            method: "qr",
-            marked_at: marked,
-          });
-        }
-        if (info !== undefined) {
-          setCourse(info.course.course_code + ": " + info.course.title);
-        }
-        setTime(timeText(marked));
-        setPhase("success");
-      } catch (err) {
+function ScanSheet({ onClose, onSuccess }: ScanSheetProps) {
+  const [phase, setPhase] = useState("paste");
+  const [pasted, setPasted] = useState("");
+  const [course, setCourse] = useState("");
+  const [status, setStatus] = useState("");
+  const [time, setTime] = useState("");
+  const [message, setMessage] = useState("");
+
+  async function handleCheckIn() {
+    setPhase("checking");
+    try {
+      const result = await checkIn(tokenFrom(pasted));
+      setCourse(result.courseCode);
+      setStatus(result.status === "LATE" ? "late" : "present");
+      setTime(timeText(result.markedAt));
+      setPhase("success");
+    } catch (err) {
+      const code = errorCode(err);
+      setMessage(errorText(err));
+      if (code === "NETWORK_NOT_ALLOWED") {
         setPhase("network");
+      } else if (code === "QR_EXPIRED" || code === "WINDOW_CLOSED") {
+        setPhase("expired");
+      } else {
+        setPhase("failed");
       }
     }
-    checkIn();
-  }, [attempt, enrollments, memberships, courses]);
+  }
+
+  function retry() {
+    setPasted("");
+    setPhase("paste");
+  }
 
   return (
     <div>
@@ -120,13 +70,36 @@ function ScanSheet({
           </p>
         )}
 
+        {phase === "paste" && (
+          <div>
+            <div className="scan-center">
+              <p className="scan-strong">Enter the attendance code</p>
+              <p className="scan-text">
+                Paste the code (or scan link) shown on your doctor's screen.
+                It changes every 30 seconds.
+              </p>
+            </div>
+            <input
+              className="input"
+              value={pasted}
+              placeholder="Paste the code here"
+              onChange={(e) => setPasted(e.target.value)}
+            />
+            <button
+              className="scan-btn"
+              disabled={pasted.trim() === ""}
+              onClick={handleCheckIn}
+            >
+              Check in
+            </button>
+          </div>
+        )}
+
         {phase === "checking" && (
           <div className="scan-center">
             <span className="scan-ring" />
-            <p className="scan-strong">Verifying lecture hall network…</p>
-            <p className="scan-small">
-              Looking for an open session in your rooms
-            </p>
+            <p className="scan-strong">Checking you in…</p>
+            <p className="scan-small">Verifying the code and your network</p>
           </div>
         )}
 
@@ -142,16 +115,13 @@ function ScanSheet({
                 attendance.
               </p>
             </div>
-            <button
-              className="scan-btn"
-              onClick={() => setAttempt(attempt + 1)}
-            >
+            <button className="scan-btn" onClick={retry}>
               Try Again
             </button>
           </div>
         )}
 
-        {phase === "expired" && (
+        {(phase === "expired" || phase === "failed") && (
           <div>
             <div className="scan-camera">
               <span className="scan-camera-icon">
@@ -159,17 +129,13 @@ function ScanSheet({
               </span>
             </div>
             <div className="scan-center">
-              <p className="scan-strong">QR Expired</p>
-              <p className="scan-text">
-                No open attendance session right now. Please scan the new code
-                on the projector when your instructor starts one.
+              <p className="scan-strong">
+                {phase === "expired" ? "Code Expired" : "Couldn't check in"}
               </p>
+              <p className="scan-text">{message}</p>
             </div>
-            <button
-              className="scan-btn"
-              onClick={() => setAttempt(attempt + 1)}
-            >
-              Rescan
+            <button className="scan-btn" onClick={retry}>
+              Try again
             </button>
           </div>
         )}
@@ -179,7 +145,7 @@ function ScanSheet({
             <span className="scan-ok">
               <Icon name="check" size={24} />
             </span>
-            <p className="scan-strong">You're marked present</p>
+            <p className="scan-strong">You're marked {status}</p>
             <p className="scan-text">
               {course} · {time}
             </p>

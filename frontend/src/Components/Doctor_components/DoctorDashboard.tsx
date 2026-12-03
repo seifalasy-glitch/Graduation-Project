@@ -8,29 +8,19 @@ import ComingSoon from "../Shared_components/ComingSoon";
 import DoctorHome from "./DoctorHome";
 import DoctorCourses from "./DoctorCourses";
 import AttendanceLive from "./AttendanceLive";
-import {
-  getCourses,
-  getGroups,
-  getOfferings,
-  getTeachingAssignments,
-} from "../../academicApi";
-import {
-  getCourseInfo,
-  getDoctorOfferingIds,
-  CourseInfo,
-} from "../../courseHelpers";
+import RegistrationRequests from "../Shared_components/RegistrationRequests";
+import { getMyTeachingGroups } from "../../backendAcademic";
+import { BackendCourse, teachingToCourses } from "../../courseHelpers";
 import { MenuItem, User } from "../../types";
 
 const menuItems: MenuItem[] = [
   { id: "home", label: "Home", icon: "home" },
   { id: "courses", label: "Courses", icon: "book" },
   { id: "assignments", label: "Assignments", icon: "file" },
-  { id: "quizzes", label: "Quizzes", icon: "quiz" },
   { id: "grades", label: "Grade Management", icon: "grade" },
-  { id: "inbox", label: "Inbox", icon: "inbox" },
+  { id: "advising", label: "Registrations", icon: "check" },
   { id: "students", label: "Students", icon: "users" },
-  { id: "queue", label: "Grading queue", icon: "check" },
-  { id: "analytics", label: "Analytics", icon: "chart" },
+  { id: "queue", label: "Grading queue", icon: "inbox" },
   { id: "settings", label: "Settings", icon: "settings" },
 ];
 
@@ -47,17 +37,12 @@ function DoctorDashboard({
 }: DoctorDashboardProps) {
   const navigate = useNavigate();
   const location = useLocation();
-  const [teachingCourses, setTeachingCourses] = useState<CourseInfo[]>([]);
+  const [teachingCourses, setTeachingCourses] = useState<BackendCourse[]>([]);
 
   useEffect(() => {
     async function loadCourses() {
       try {
-        const teaching = await getTeachingAssignments();
-        const groups = await getGroups();
-        const offerings = await getOfferings();
-        const courses = await getCourses();
-        const ids = getDoctorOfferingIds(user.id, teaching, groups);
-        setTeachingCourses(getCourseInfo(ids, offerings, courses));
+        setTeachingCourses(teachingToCourses(await getMyTeachingGroups()));
       } catch (err) {
         setTeachingCourses([]);
       }
@@ -130,6 +115,14 @@ function DoctorDashboard({
           <Route
             path="courses/:offeringId"
             element={<DoctorCourses user={user} onNavigate={goTo} />}
+          />
+          <Route
+            path="advising"
+            element={
+              <div className="page">
+                <RegistrationRequests who="advisor" />
+              </div>
+            }
           />
           <Route
             path="settings"

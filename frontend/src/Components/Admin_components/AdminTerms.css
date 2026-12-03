@@ -183,3 +183,27 @@
   width: 80px;
   text-align: center;
 }
+
+.terms-new-code,
+.terms-new-title,
+.terms-new-hours {
+  display: inline-block;
+  vertical-align: middle;
+  margin-right: 8px;
+}
+
+.terms-new-code {
+  width: 150px;
+}
+
+.terms-new-title {
+  width: 240px;
+}
+
+.terms-new-hours {
+  width: 70px;
+}
+
+.terms-catalog-search .btn-small {
+  margin-right: 8px;
+}

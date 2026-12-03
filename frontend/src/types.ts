@@ -2,6 +2,8 @@ export type Role = "admin" | "doctor" | "student";
 
 export type User = {
   id: number;
+  // The user's id in the real backend. `id` stays the mock-data id the dashboards use.
+  backend_id?: number;
   university_id: string;
   email: string;
   created_at: string;

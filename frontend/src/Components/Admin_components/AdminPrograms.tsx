@@ -3,19 +3,22 @@ import "./AdminPrograms.css";
 import Icon from "../Shared_components/Icon";
 import Switch from "../Shared_components/Switch";
 import AddProgramModal from "./AddProgramModal";
+import ProgramPlan from "./ProgramPlan";
 import {
   addProgram,
-  getEnrollments,
   getPrograms,
+  Program,
   updateProgram,
-} from "../../academicApi";
-import { AcademicProgram, Enrollment } from "../../types";
+} from "../../backendAcademic";
+import { errorText } from "../../backendApi";
+
+// Real backend: /programs and /programs/{id}/plan-courses.
 
 const filters = ["All", "Active", "Inactive"];
 
 function AdminPrograms() {
-  const [programs, setPrograms] = useState<AcademicProgram[]>([]);
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
+  const [programs, setPrograms] = useState<Program[]>([]);
+  const [planOf, setPlanOf] = useState<Program | null>(null);
   const [filter, setFilter] = useState("All");
   const [showModal, setShowModal] = useState(false);
   const [toast, setToast] = useState("");
@@ -25,9 +28,8 @@ function AdminPrograms() {
     async function loadData() {
       try {
         setPrograms(await getPrograms());
-        setEnrollments(await getEnrollments());
       } catch (err) {
-        setError("Can't load programs. Did you run: npm run server ?");
+        setError(errorText(err));
       }
     }
     loadData();
@@ -48,54 +50,35 @@ function AdminPrograms() {
     return programs.filter((p) => p.active === (name === "Active")).length;
   }
 
-  function getStudents(programId: number) {
-    const ids: number[] = [];
-    enrollments.forEach((enrollment) => {
-      if (
-        enrollment.program_id === programId &&
-        !ids.includes(enrollment.student_user_id)
-      ) {
-        ids.push(enrollment.student_user_id);
-      }
-    });
-    return ids.length;
-  }
-
-  function getCourses(programId: number) {
-    const ids: number[] = [];
-    enrollments.forEach((enrollment) => {
-      if (
-        enrollment.program_id === programId &&
-        !ids.includes(enrollment.offering_id)
-      ) {
-        ids.push(enrollment.offering_id);
-      }
-    });
-    return ids.length;
-  }
-
-  async function handleToggle(program: AcademicProgram, value: boolean) {
+  async function handleToggle(program: Program, value: boolean) {
     try {
-      const updated = await updateProgram(program.id, { active: value });
-      setPrograms(programs.map((p) => (p.id === program.id ? updated : p)));
+      const updated = await updateProgram(program.programId, { active: value });
+      setPrograms(
+        programs.map((p) => (p.programId === program.programId ? updated : p)),
+      );
     } catch (err) {
-      setError("Couldn't update the program, try again.");
+      setError(errorText(err));
     }
   }
 
-  async function handleCreate(code: string, name: string, active: boolean) {
+  async function handleCreate(
+    code: string,
+    name: string,
+    department: string,
+    active: boolean,
+  ) {
     try {
       const created = await addProgram({
         code: code,
         name: name,
         active: active,
-        department: "Unassigned faculty",
+        department: department,
       });
       setPrograms([created, ...programs]);
       setShowModal(false);
       setToast(name + " added");
     } catch (err) {
-      setError("Couldn't create the program, try again.");
+      setError(errorText(err));
     }
   }
 
@@ -106,7 +89,7 @@ function AdminPrograms() {
   let activeStudents = 0;
   programs.forEach((p) => {
     if (p.active) {
-      activeStudents = activeStudents + getStudents(p.id);
+      activeStudents = activeStudents + p.studentCount;
     }
   });
 
@@ -152,7 +135,7 @@ function AdminPrograms() {
       <div className="programs-grid">
         {shown.map((program) => (
           <div
-            key={program.id}
+            key={program.programId}
             className={
               program.active ? "card programs-card" : "card programs-card off"
             }
@@ -166,13 +149,18 @@ function AdminPrograms() {
             </span>
             <p className="programs-name">{program.name}</p>
             <p className="programs-dept">{program.department}</p>
+            <button
+              className="btn-ghost btn-small programs-plan-btn"
+              onClick={() => setPlanOf(program)}
+            >
+              Study plan
+            </button>
             <p className="programs-foot">
               <span className="programs-stat">
-                <Icon name="users" size={14} /> {getStudents(program.id)}{" "}
-                students
+                <Icon name="users" size={14} /> {program.studentCount} students
               </span>
               <span className="programs-stat">
-                <Icon name="book" size={14} /> {getCourses(program.id)} courses
+                <Icon name="book" size={14} /> {program.courseCount} courses
               </span>
               <span
                 className={
@@ -194,6 +182,14 @@ function AdminPrograms() {
           existing={programs.map((p) => p.code)}
           onClose={() => setShowModal(false)}
           onSave={handleCreate}
+        />
+      )}
+
+      {planOf !== null && (
+        <ProgramPlan
+          program={planOf}
+          onClose={() => setPlanOf(null)}
+          onChanged={async () => setPrograms(await getPrograms())}
         />
       )}
 

@@ -2,46 +2,32 @@ import { useState } from "react";
 import "./CourseTabs.css";
 import Icon from "../Shared_components/Icon";
 import { RosterRow } from "./CourseManage";
-import { GradeItem, StudentGrade } from "../../types";
-import { letterGrade } from "../../format";
 
 type CourseRosterProps = {
   rows: RosterRow[];
-  gradeItems: GradeItem[];
-  grades: StudentGrade[];
 };
 
-function CourseRoster({ rows, gradeItems, grades }: CourseRosterProps) {
+function CourseRoster({ rows }: CourseRosterProps) {
   const [search, setSearch] = useState("");
   const [sort, setSort] = useState("name");
 
-  function getLetter(enrollmentId: number) {
-    let earned = 0;
-    let possible = 0;
-    grades.forEach((grade) => {
-      if (grade.enrollment_id !== enrollmentId) {
-        return;
-      }
-      const item = gradeItems.find((g) => g.id === grade.grade_item_id);
-      if (item !== undefined) {
-        earned = earned + grade.score;
-        possible = possible + item.max_score;
-      }
-    });
-    if (possible === 0) {
-      return "—";
-    }
-    return letterGrade((earned / possible) * 100);
+  // A student with no finished session yet counts as 100% for sorting.
+  function percentOf(row: RosterRow) {
+    return row.percent !== null ? row.percent : 100;
   }
 
   const text = search.toLowerCase();
   const shown = rows.filter((row) =>
-    (row.student.name + row.student.university_id).toLowerCase().includes(text),
+    (row.enrollment.student.fullName + row.enrollment.student.universityId)
+      .toLowerCase()
+      .includes(text),
   );
   if (sort === "name") {
-    shown.sort((a, b) => a.student.name.localeCompare(b.student.name));
+    shown.sort((a, b) =>
+      a.enrollment.student.fullName.localeCompare(b.enrollment.student.fullName),
+    );
   } else {
-    shown.sort((a, b) => a.percent - b.percent);
+    shown.sort((a, b) => percentOf(a) - percentOf(b));
   }
 
   return (
@@ -84,17 +70,21 @@ function CourseRoster({ rows, gradeItems, grades }: CourseRosterProps) {
               <th>ID</th>
               <th>Sessions</th>
               <th className="ctab-att-col">Attendance</th>
-              <th>Current grade</th>
+              <th>Program · Seat no.</th>
             </tr>
           </thead>
           <tbody>
             {shown.map((row) => (
-              <tr key={row.enrollment.id}>
+              <tr key={row.enrollment.enrollmentId}>
                 <td>
-                  <p className="ctab-strong">{row.student.name}</p>
-                  <p className="ctab-small">{row.student.email}</p>
+                  <p className="ctab-strong">{row.enrollment.student.fullName}</p>
+                  {row.enrollment.student.fullNameAr !== null && (
+                    <p className="ctab-small">
+                      {row.enrollment.student.fullNameAr}
+                    </p>
+                  )}
                 </td>
-                <td className="muted">{row.student.university_id}</td>
+                <td className="muted">{row.enrollment.student.universityId}</td>
                 <td className="muted">
                   {row.attended}/{row.total}
                 </td>
@@ -102,19 +92,24 @@ function CourseRoster({ rows, gradeItems, grades }: CourseRosterProps) {
                   <span className="ctab-bar-track">
                     <span
                       className={
-                        row.percent < 75 ? "ctab-bar-fill low" : "ctab-bar-fill"
+                        percentOf(row) < 75
+                          ? "ctab-bar-fill low"
+                          : "ctab-bar-fill"
                       }
-                      style={{ width: row.percent + "%" }}
+                      style={{ width: percentOf(row) + "%" }}
                     />
                   </span>
                   <span
-                    className={row.percent < 75 ? "ctab-pct low" : "ctab-pct"}
+                    className={
+                      percentOf(row) < 75 ? "ctab-pct low" : "ctab-pct"
+                    }
                   >
-                    {row.percent}%
+                    {row.percent !== null ? row.percent + "%" : "—"}
                   </span>
                 </td>
-                <td>
-                  <span className="pill">{getLetter(row.enrollment.id)}</span>
+                <td className="muted">
+                  {row.enrollment.programName} ·{" "}
+                  {row.enrollment.seatNo !== null ? row.enrollment.seatNo : "—"}
                 </td>
               </tr>
             ))}

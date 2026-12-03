@@ -167,3 +167,16 @@
 .login-small.red {
   color: #b42318;
 }
+
+.login-link {
+  padding: 0;
+  border: none;
+  background-color: transparent;
+  font-size: 12px;
+  font-weight: 500;
+  color: #6941c6;
+}
+
+.login-link:hover {
+  text-decoration: underline;
+}

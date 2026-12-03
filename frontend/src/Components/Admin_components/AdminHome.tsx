@@ -1,34 +1,11 @@
 import { useEffect, useState } from "react";
 import "./AdminHome.css";
 import Icon from "../Shared_components/Icon";
-import {
-  getAuditEvents,
-  getEnrollments,
-  getOfferings,
-  getRooms,
-  getTeachingAssignments,
-  getTerms,
-  getUsers,
-  getGroups,
-} from "../../academicApi";
-import {
-  AcademicTerm,
-  AuditEvent,
-  CourseOffering,
-  Enrollment,
-  Room,
-  StudentGroup,
-  TeachingAssignment,
-  User,
-} from "../../types";
-import {
-  greetingText,
-  firstName,
-  shortDate,
-  termName,
-  timeAgo,
-  weekOfTerm,
-} from "../../format";
+import { getAuditEvents, getUsers } from "../../academicApi";
+import { AdminStats, getAdminStats } from "../../backendAcademic";
+import { errorText } from "../../backendApi";
+import { AuditEvent, User } from "../../types";
+import { greetingText, firstName, timeAgo } from "../../format";
 
 type AdminHomeProps = {
   user: User;
@@ -46,148 +23,101 @@ type Stat = {
 const barColors = ["#7f56d9", "#d6bbfb", "#ebe9fe"];
 
 function AdminHome({ user, onNavigate }: AdminHomeProps) {
+  const [stats, setStats] = useState<AdminStats | null>(null);
+  // Audit logs are not in the backend yet, so "Recent activity" still uses the mock data.
   const [users, setUsers] = useState<User[]>([]);
-  const [terms, setTerms] = useState<AcademicTerm[]>([]);
-  const [offerings, setOfferings] = useState<CourseOffering[]>([]);
-  const [groups, setGroups] = useState<StudentGroup[]>([]);
-  const [teaching, setTeaching] = useState<TeachingAssignment[]>([]);
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
-  const [rooms, setRooms] = useState<Room[]>([]);
   const [events, setEvents] = useState<AuditEvent[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
     async function loadData() {
       try {
+        setStats(await getAdminStats());
+      } catch (err) {
+        setError(errorText(err));
+      }
+      try {
         setUsers(await getUsers());
-        setTerms(await getTerms());
-        setOfferings(await getOfferings());
-        setGroups(await getGroups());
-        setTeaching(await getTeachingAssignments());
-        setEnrollments(await getEnrollments());
-        setRooms(await getRooms());
         setEvents(await getAuditEvents());
       } catch (err) {
-        setError("Can't load the dashboard. Did you run: npm run server ?");
+        setEvents([]);
       }
     }
     loadData();
   }, []);
 
-  const activeTerm = terms.find((term) => term.status === "Active");
-  let termLine = "";
-  let termEnd = "";
-  let termOfferings: CourseOffering[] = [];
-  if (activeTerm !== undefined) {
-    const week = weekOfTerm(activeTerm.start_date, activeTerm.end_date);
-    const name = termName(activeTerm.term_type, activeTerm.academic_year);
-    termLine = name + " · Week " + week.week + " of " + week.total;
-    termEnd = name + " active · ends " + shortDate(activeTerm.end_date);
-    termOfferings = offerings.filter(
-      (offering) => offering.term_id === activeTerm.id,
-    );
+  let termLine = "No term is running today";
+  if (stats !== null && stats.currentTermLabel !== null) {
+    termLine = stats.currentTermLabel;
   }
 
-  const thisMonth = new Date().getMonth();
-  const newUsers = users.filter(
-    (item) => new Date(item.created_at).getMonth() === thisMonth,
-  ).length;
-
-  const assigned = termOfferings.filter((offering) =>
-    groups.some(
-      (group) =>
-        group.offering_id === offering.id &&
-        teaching.some((item) => item.group_id === group.id),
-    ),
-  ).length;
-
-  const verifiedRooms = rooms.filter((room) => room.status === "Active");
-
-  const students = users.filter((item) => item.role === "student");
-  const unassigned = students.filter(
-    (student) => !enrollments.some((e) => e.student_user_id === student.id),
-  ).length;
-
-  const lastImport = events.find((event) => event.action === "Users Imported");
-
-  const stats: Stat[] = [
-    {
+  const cards: Stat[] = [];
+  if (stats !== null) {
+    cards.push({
       label: "Total Active Users",
-      value: users.filter((item) => item.active).length,
-      delta: "+" + newUsers + " this month",
+      value: stats.activeUsers,
+      delta: "students, doctors and admins",
       icon: "users",
       breakdown: [
-        { label: "Students", value: students.length },
-        {
-          label: "Faculty",
-          value: users.filter((item) => item.role === "doctor").length,
-        },
-        {
-          label: "Admins",
-          value: users.filter((item) => item.role === "admin").length,
-        },
+        { label: "Students", value: stats.students },
+        { label: "Doctors", value: stats.doctors },
+        { label: "Admins", value: stats.admins },
       ],
-    },
-    {
+    });
+    cards.push({
       label: "Current Term Courses",
-      value: termOfferings.length,
+      value: stats.currentTermOfferings,
       delta: termLine,
       icon: "book",
+      breakdown: [{ label: "Offerings", value: stats.currentTermOfferings }],
+    });
+    cards.push({
+      label: "Waiting for you",
+      value: stats.pendingRegistrations + stats.openTickets,
+      delta: stats.rooms + " rooms configured",
+      icon: "check",
       breakdown: [
-        { label: "Assigned", value: assigned },
-        { label: "Unassigned", value: termOfferings.length - assigned },
+        { label: "Registrations", value: stats.pendingRegistrations },
+        { label: "Open tickets", value: stats.openTickets },
       ],
-    },
-    {
-      label: "Configured Rooms",
-      value: rooms.length,
-      delta: rooms.length + " with Wi-Fi geofence",
-      icon: "door",
-      breakdown: [
-        { label: "Verified", value: verifiedRooms.length },
-        { label: "Pending", value: rooms.length - verifiedRooms.length },
-      ],
-    },
-  ];
+    });
+  }
 
   const actions = [
     {
       title: "Import Users",
-      desc: "Bulk-create students and faculty from an Excel or CSV roster.",
+      desc: "Bulk-create students and doctors from an Excel roster.",
       icon: "users",
       badge: "sheet",
-      meta:
-        lastImport !== undefined
-          ? "Last import · " + timeAgo(lastImport.created_at)
-          : "No imports yet",
+      meta: stats !== null ? stats.activeUsers + " active users" : "",
       cta: "Upload file",
       page: "users",
     },
     {
       title: "Assign Enrollments",
-      desc: "Link students to course sections and assign instructors.",
+      desc: "Enroll students in a course, manage its groups and doctors.",
       icon: "link",
       badge: "users",
-      meta: unassigned + " students unassigned",
+      meta: stats !== null ? stats.currentTermOfferings + " courses this term" : "",
       cta: "Start assigning",
       page: "enrollments",
     },
     {
-      title: "Manage Academic Terms",
-      desc: "Define term dates, add/drop windows, and exam periods.",
-      icon: "calendar",
-      badge: "calendar",
-      meta: termEnd,
-      cta: "Open terms",
-      page: "terms",
+      title: "Registration Requests",
+      desc: "Give the final acceptance to requests the advisors approved.",
+      icon: "check",
+      badge: "file",
+      meta:
+        stats !== null ? stats.pendingRegistrations + " requests waiting" : "",
+      cta: "Review",
+      page: "registrations",
     },
     {
       title: "Add New Room Profile",
       desc: "Register a room with its location and Wi-Fi network for attendance.",
       icon: "wifi",
       badge: "door",
-      meta:
-        rooms.length - verifiedRooms.length + " rooms awaiting verification",
+      meta: stats !== null ? stats.rooms + " rooms configured" : "",
       cta: "Add room",
       page: "rooms",
     },
@@ -217,7 +147,7 @@ function AdminHome({ user, onNavigate }: AdminHomeProps) {
       {error !== "" && <p className="msg-error">{error}</p>}
 
       <section className="home-stats">
-        {stats.map((stat) => {
+        {cards.map((stat) => {
           let total = 0;
           stat.breakdown.forEach((part) => {
             total = total + part.value;

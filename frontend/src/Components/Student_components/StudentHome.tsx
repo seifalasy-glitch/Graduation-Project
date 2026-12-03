@@ -2,50 +2,22 @@ import { useEffect, useState } from "react";
 import "./StudentHome.css";
 import Icon from "../Shared_components/Icon";
 import ScanSheet from "./ScanSheet";
+import { getMyEnrollments } from "../../backendAcademic";
+import { AttendanceWarning, getMyWarnings } from "../../backendAttendance";
+import { errorText } from "../../backendApi";
 import {
-  getCourses,
-  getGroups,
-  getMemberships,
-  getOfferings,
-  getStudentEnrollments,
-  getTeachingAssignments,
-  getTerms,
-  getUsers,
-} from "../../academicApi";
-import {
-  getAssignments,
-  getGradeItems,
-  getQuizzes,
-  getRecords,
-  getStudentGrades,
-  getSubmissions,
-} from "../../learningApi";
-import {
-  getCourseInfo,
-  getLectureDoctor,
-  CourseInfo,
+  BackendCourse,
+  dayShort,
+  enrollmentsToCourses,
+  groupTypeName,
+  hourNumber,
 } from "../../courseHelpers";
-import {
-  AcademicTerm,
-  AssignmentInfo,
-  AttendanceRecord,
-  Enrollment,
-  GradeItem,
-  GroupMembership,
-  Quiz,
-  StudentGrade,
-  StudentGroup,
-  Submission,
-  TeachingAssignment,
-  User,
-} from "../../types";
-import {
-  firstName,
-  greetingText,
-  termName,
-  timeText,
-  weekOfTerm,
-} from "../../format";
+import { User } from "../../types";
+import { firstName, greetingText, hourText } from "../../format";
+
+// Real backend: GET /me/enrollments (courses, groups, attendance %) and
+// GET /me/attendance-warnings. Assignments are not in the backend yet, so the
+// right rail shows this week's classes from the group schedules.
 
 type StudentHomeProps = {
   user: User;
@@ -64,22 +36,11 @@ type TimelineItem = {
 };
 
 const MIN_ATTENDANCE = 80;
-const dayMs = 24 * 60 * 60 * 1000;
+const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function StudentHome({ user, onNavigate }: StudentHomeProps) {
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
-  const [courses, setCourses] = useState<CourseInfo[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
-  const [groups, setGroups] = useState<StudentGroup[]>([]);
-  const [teaching, setTeaching] = useState<TeachingAssignment[]>([]);
-  const [memberships, setMemberships] = useState<GroupMembership[]>([]);
-  const [terms, setTerms] = useState<AcademicTerm[]>([]);
-  const [records, setRecords] = useState<AttendanceRecord[]>([]);
-  const [assignments, setAssignments] = useState<AssignmentInfo[]>([]);
-  const [submissions, setSubmissions] = useState<Submission[]>([]);
-  const [quizzes, setQuizzes] = useState<Quiz[]>([]);
-  const [gradeItems, setGradeItems] = useState<GradeItem[]>([]);
-  const [grades, setGrades] = useState<StudentGrade[]>([]);
+  const [courses, setCourses] = useState<BackendCourse[]>([]);
+  const [warnings, setWarnings] = useState<AttendanceWarning[]>([]);
   const [filter, setFilter] = useState("All");
   const [scanning, setScanning] = useState(false);
   const [checkedIn, setCheckedIn] = useState("");
@@ -88,196 +49,93 @@ function StudentHome({ user, onNavigate }: StudentHomeProps) {
   useEffect(() => {
     async function loadData() {
       try {
-        const mine = await getStudentEnrollments(user.id);
-        setEnrollments(mine);
-        setCourses(
-          getCourseInfo(
-            mine.map((e) => e.offering_id),
-            await getOfferings(),
-            await getCourses(),
-          ),
-        );
-        setUsers(await getUsers());
-        setGroups(await getGroups());
-        setTeaching(await getTeachingAssignments());
-        setMemberships(await getMemberships());
-        setTerms(await getTerms());
-        setRecords(await getRecords());
-        setAssignments(await getAssignments());
-        setSubmissions(await getSubmissions());
-        setQuizzes(await getQuizzes());
-        setGradeItems(await getGradeItems());
-        setGrades(await getStudentGrades());
+        setCourses(enrollmentsToCourses(await getMyEnrollments()));
+        setWarnings(await getMyWarnings());
       } catch (err) {
-        setError("Can't load your dashboard. Did you run: npm run server ?");
+        setError(errorText(err));
       }
     }
     loadData();
-  }, [user.id]);
+  }, [user.id, checkedIn]);
 
-  const myEnrollmentIds = enrollments.map((e) => e.id);
-  const myOfferingIds = enrollments.map((e) => e.offering_id);
-  const myRecords = records.filter((r) =>
-    myEnrollmentIds.includes(r.enrollment_id),
-  );
-  const myPresent = myRecords.filter((r) => r.status !== "absent").length;
-  let attendance = 0;
-  if (myRecords.length > 0) {
-    attendance = Math.round((myPresent / myRecords.length) * 100);
-  }
-
-  const myAssignments = assignments.filter((a) =>
-    myOfferingIds.includes(a.offering_id),
-  );
-  const mySubmissions = submissions.filter((s) =>
-    myEnrollmentIds.includes(s.enrollment_id),
-  );
-  const dueSoFar = myAssignments.filter(
-    (a) => new Date(a.due_at).getTime() < Date.now(),
-  ).length;
-  const dueThisWeek = myAssignments.filter((a) => {
-    const left = new Date(a.due_at).getTime() - Date.now();
-    return left > 0 && left < 7 * dayMs;
-  }).length;
-
-  const quizItemIds = gradeItems
-    .filter((g) => g.item_type === "quiz")
-    .map((g) => g.id);
-  const myQuizGrades = grades.filter(
-    (g) =>
-      myEnrollmentIds.includes(g.enrollment_id) &&
-      quizItemIds.includes(g.grade_item_id),
-  );
-  let quizTotal = 0;
-  myQuizGrades.forEach((grade) => {
-    const item = gradeItems.find((g) => g.id === grade.grade_item_id);
-    if (item !== undefined) {
-      quizTotal = quizTotal + (grade.score / item.max_score) * 100;
+  let sum = 0;
+  let counted = 0;
+  courses.forEach((c) => {
+    if (c.attendancePercent !== null) {
+      sum = sum + Number(c.attendancePercent);
+      counted = counted + 1;
     }
   });
-  let quizAverage = 0;
-  if (myQuizGrades.length > 0) {
-    quizAverage = Math.round(quizTotal / myQuizGrades.length);
+  let attendance = 0;
+  if (counted > 0) {
+    attendance = Math.round(sum / counted);
   }
 
-  let assignmentPct = 0;
-  if (dueSoFar > 0) {
-    assignmentPct = Math.round((mySubmissions.length / dueSoFar) * 100);
-  }
+  let groupCount = 0;
+  courses.forEach((c) => {
+    groupCount = groupCount + c.groups.length;
+  });
 
   const performance = [
     {
       label: "Overall attendance",
-      value: attendance + "%",
+      value: counted > 0 ? attendance + "%" : "—",
       pct: attendance,
-      note: myPresent + " of " + myRecords.length + " sessions this term",
+      note:
+        counted > 0
+          ? "average of " + counted + " courses"
+          : "no finished sessions yet",
       icon: "users",
     },
     {
-      label: "Assignments submitted",
-      value: mySubmissions.length + "/" + dueSoFar,
-      pct: assignmentPct > 100 ? 100 : assignmentPct,
-      note: dueThisWeek + " due this week",
-      icon: "file",
+      label: "Enrolled courses",
+      value: String(courses.length),
+      pct: courses.length > 0 ? 100 : 0,
+      note: groupCount + " lecture and lab groups",
+      icon: "book",
     },
     {
-      label: "Avg. quiz score",
-      value: quizAverage + "%",
-      pct: quizAverage,
-      note: "across " + myQuizGrades.length + " quizzes",
-      icon: "quiz",
+      label: "Absence warnings",
+      value: String(warnings.length),
+      pct: warnings.length > 0 ? 100 : 0,
+      note: warnings.length > 0 ? "talk to your doctor" : "you're on track",
+      icon: "alert",
     },
   ];
 
-  function getCourseLabel(offeringId: number) {
-    const info = courses.find((c) => c.offering.id === offeringId);
-    if (info === undefined) {
-      return "";
-    }
-    return info.course.course_code + ": " + info.course.title;
-  }
-
-  function courseAttendance(enrollmentId: number) {
-    const list = records.filter((r) => r.enrollment_id === enrollmentId);
-    if (list.length === 0) {
+  function percentOf(course: BackendCourse) {
+    if (course.attendancePercent === null) {
       return 100;
     }
-    const present = list.filter((r) => r.status !== "absent").length;
-    return Math.round((present / list.length) * 100);
+    return Math.round(Number(course.attendancePercent));
   }
 
-  function dayLabel(date: string) {
-    return new Date(date).toLocaleDateString("en-US", { weekday: "short" });
-  }
-
+  // This week's classes from the group schedules.
+  const now = new Date();
+  const nowValue = now.getDay() * 24 + now.getHours() + now.getMinutes() / 60;
   const timeline: TimelineItem[] = [];
-  myAssignments.forEach((assignment) => {
-    const left = (new Date(assignment.due_at).getTime() - Date.now()) / dayMs;
-    const enrollment = enrollments.find(
-      (e) => e.offering_id === assignment.offering_id,
-    );
-    const submission = mySubmissions.find(
-      (s) =>
-        s.grade_item_id === assignment.id &&
-        enrollment !== undefined &&
-        s.enrollment_id === enrollment.id,
-    );
-    if (submission !== undefined && left > -7) {
+  courses.forEach((course) => {
+    course.groups.forEach((group) => {
+      const day = dayShort(group.dayOfWeek);
+      const hour = hourNumber(group.startTime);
+      let value = dayNames.indexOf(day) * 24 + hour;
+      if (value < nowValue) {
+        value = value + 7 * 24;
+      }
+      const days = Math.floor((value - nowValue) / 24);
+      const kind = groupTypeName(group.groupType);
       timeline.push({
-        key: "a" + assignment.id,
-        kind: "Assignment",
-        title: assignment.title,
-        course: getCourseLabel(assignment.offering_id),
-        time: "Submitted " + dayLabel(submission.submitted_at),
-        tag: "Submitted",
-        tone: "done",
-        days: 99,
+        key: "g" + group.groupId,
+        kind: kind,
+        title: kind + " " + group.label,
+        course: course.course.course_code + ": " + course.course.title,
+        time: day + " · " + hourText(hour) + " – " + group.endTime,
+        tag:
+          days === 0 ? "Next up" : days === 1 ? "Tomorrow" : "In " + days + " days",
+        tone: days === 0 ? "urgent" : days <= 2 ? "soon" : "later",
+        days: value - nowValue,
       });
-    } else if (submission === undefined && left > 0) {
-      const days = Math.ceil(left);
-      timeline.push({
-        key: "a" + assignment.id,
-        kind: "Assignment",
-        title: assignment.title,
-        course: getCourseLabel(assignment.offering_id),
-        time: dayLabel(assignment.due_at) + " · " + timeText(assignment.due_at),
-        tag: days <= 1 ? "Due tomorrow" : "Due in " + days + " days",
-        tone: days <= 1 ? "urgent" : days <= 7 ? "soon" : "later",
-        days: days,
-      });
-    }
-  });
-  quizzes.forEach((quiz) => {
-    if (!myOfferingIds.includes(quiz.offering_id)) {
-      return;
-    }
-    const opens = (new Date(quiz.opens_at).getTime() - Date.now()) / dayMs;
-    const closes = (new Date(quiz.closes_at).getTime() - Date.now()) / dayMs;
-    if (opens > 0) {
-      const days = Math.ceil(opens);
-      timeline.push({
-        key: "q" + quiz.id,
-        kind: "Quiz",
-        title: quiz.title + " opens",
-        course: getCourseLabel(quiz.offering_id),
-        time: dayLabel(quiz.opens_at) + " · " + timeText(quiz.opens_at),
-        tag: "Opens in " + days + " days",
-        tone: days <= 7 ? "soon" : "later",
-        days: days,
-      });
-    } else if (closes > 0) {
-      const days = Math.ceil(closes);
-      timeline.push({
-        key: "q" + quiz.id,
-        kind: "Quiz",
-        title: quiz.title + " closes",
-        course: getCourseLabel(quiz.offering_id),
-        time: dayLabel(quiz.closes_at) + " · " + timeText(quiz.closes_at),
-        tag: "Closes in " + days + (days === 1 ? " day" : " days"),
-        tone: days <= 1 ? "urgent" : "soon",
-        days: days,
-      });
-    }
+    });
   });
   timeline.sort((a, b) => a.days - b.days);
 
@@ -285,39 +143,31 @@ function StudentHome({ user, onNavigate }: StudentHomeProps) {
     (item) => filter === "All" || item.kind === filter,
   );
   const groupsOfTimeline = [
-    { name: "Tomorrow", items: shown.filter((item) => item.days <= 1) },
+    { name: "Next 24 hours", items: shown.filter((item) => item.days < 24) },
     {
       name: "This week",
-      items: shown.filter((item) => item.days > 1 && item.days <= 7),
+      items: shown.filter((item) => item.days >= 24),
     },
-    { name: "Later", items: shown.filter((item) => item.days > 7) },
   ];
-  const openCount = timeline.filter((item) => item.tone !== "done").length;
+  const openCount = timeline.length;
 
-  const activeTerm = terms.find((term) => term.status === "Active");
-  let dateLine = new Date().toLocaleDateString("en-US", {
+  let dateLine = now.toLocaleDateString("en-US", {
     weekday: "long",
     month: "long",
     day: "numeric",
   });
   let termLabel = "";
-  if (activeTerm !== undefined) {
-    const week = weekOfTerm(activeTerm.start_date, activeTerm.end_date);
-    termLabel = termName(activeTerm.term_type, activeTerm.academic_year);
-    dateLine = dateLine + " · Week " + week.week + " of " + termLabel;
+  if (courses.length > 0) {
+    termLabel = courses[0].termLabel;
+    dateLine = dateLine + " · " + termLabel;
   }
 
-  const tomorrowCount = timeline.filter(
-    (item) => item.days <= 1 && item.tone !== "done",
-  ).length;
+  const todayCount = timeline.filter((item) => item.days < 24).length;
 
   return (
     <div className="shome">
       {scanning && (
         <ScanSheet
-          enrollments={enrollments}
-          memberships={memberships}
-          courses={courses}
           onClose={() => setScanning(false)}
           onSuccess={(course) => {
             setCheckedIn(course);
@@ -332,8 +182,10 @@ function StudentHome({ user, onNavigate }: StudentHomeProps) {
           {greetingText()}, {firstName(user.name)}
         </p>
         <p className="shome-intro">
-          You have {tomorrowCount} deadlines in the next day and {openCount}{" "}
-          open items this term.
+          You have {todayCount} classes in the next 24 hours
+          {warnings.length > 0
+            ? " and " + warnings.length + " absence warnings."
+            : "."}
         </p>
 
         {error !== "" && <p className="msg-error">{error}</p>}
@@ -360,7 +212,7 @@ function StudentHome({ user, onNavigate }: StudentHomeProps) {
           <p className="shome-scan-title">
             In class right now?
             <span className="shome-scan-chip">
-              Mobile app · Camera required
+              Code on the screen
             </span>
           </p>
           <p className="shome-scan-text">
@@ -369,7 +221,7 @@ function StudentHome({ user, onNavigate }: StudentHomeProps) {
                 You're checked in to <b>{checkedIn}</b>.
               </>
             ) : (
-              "Scan the QR code your instructor displays to mark yourself present."
+              "Enter the code your doctor shows on the screen to mark yourself present."
             )}
           </p>
           <button className="shome-scan-btn" onClick={() => setScanning(true)}>
@@ -384,37 +236,32 @@ function StudentHome({ user, onNavigate }: StudentHomeProps) {
             {termLabel} · {courses.length} courses
           </p>
           <div className="shome-course-grid">
-            {enrollments.map((enrollment) => {
-              const info = courses.find(
-                (c) => c.offering.id === enrollment.offering_id,
-              );
-              if (info === undefined) {
-                return null;
-              }
-              const doctor = getLectureDoctor(
-                info.offering.id,
-                groups,
-                teaching,
-                users,
-              );
-              const percent = courseAttendance(enrollment.id);
+            {courses.map((info) => {
+              const percent = percentOf(info);
               return (
-                <article key={enrollment.id} className="shome-course">
+                <article key={info.enrollmentId} className="shome-course">
                   <span className="shome-emoji">{info.offering.emoji}</span>
                   <p className="shome-course-title">
                     {info.course.course_code}: {info.course.title}
                   </p>
                   <p className="shome-course-prof">
-                    {doctor !== undefined ? doctor.name : "No doctor yet"}
+                    {info.doctorNames.length > 0
+                      ? info.doctorNames.join(", ")
+                      : "No doctor yet"}
                   </p>
                   <p className="shome-att-label">
                     Attendance
-                    <span className="shome-att-value">{percent}%</span>
+                    <span className="shome-att-value">
+                      {info.attendancePercent !== null ? percent + "%" : "—"}
+                    </span>
                   </p>
                   <div className="shome-bar thick">
                     <div
                       className="shome-bar-fill"
-                      style={{ width: percent + "%" }}
+                      style={{
+                        width:
+                          info.attendancePercent !== null ? percent + "%" : "0%",
+                      }}
                     />
                   </div>
                   {percent < MIN_ATTENDANCE && (
@@ -422,9 +269,12 @@ function StudentHome({ user, onNavigate }: StudentHomeProps) {
                       Below the {MIN_ATTENDANCE}% requirement
                     </p>
                   )}
+                  {warnings.some(
+                    (w) => w.enrollmentId === info.enrollmentId,
+                  ) && <p className="shome-low">Absence warning issued</p>}
                   <button
                     className="shome-view"
-                    onClick={() => onNavigate("courses")}
+                    onClick={() => onNavigate("courses/" + info.offering.id)}
                   >
                     View Course <Icon name="arrow" size={14} />
                   </button>
@@ -437,11 +287,11 @@ function StudentHome({ user, onNavigate }: StudentHomeProps) {
 
       <aside className="shome-rail">
         <p className="shome-rail-head">
-          Upcoming
-          <span className="shome-rail-open">{openCount} open</span>
+          This week's classes
+          <span className="shome-rail-open">{openCount} classes</span>
         </p>
         <div className="shome-filter">
-          {["All", "Assignment", "Quiz"].map((name) => (
+          {["All", "Lecture", "Lab"].map((name) => (
             <button
               key={name}
               className={
@@ -469,7 +319,7 @@ function StudentHome({ user, onNavigate }: StudentHomeProps) {
                       }
                     >
                       <Icon
-                        name={item.kind === "Quiz" ? "quiz" : "file"}
+                        name={item.kind === "Lab" ? "db" : "book"}
                         size={14}
                       />{" "}
                       {item.title}

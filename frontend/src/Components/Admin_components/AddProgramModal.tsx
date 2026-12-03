@@ -5,22 +5,27 @@ import Switch from "../Shared_components/Switch";
 type AddProgramModalProps = {
   existing: string[];
   onClose: () => void;
-  onSave: (code: string, name: string, active: boolean) => void;
+  onSave: (code: string, name: string, department: string, active: boolean) => void;
 };
 
 function AddProgramModal({ existing, onClose, onSave }: AddProgramModalProps) {
   const [code, setCode] = useState("");
   const [name, setName] = useState("");
+  const [department, setDepartment] = useState("");
   const [active, setActive] = useState(true);
 
   const cleanCode = code.trim().toUpperCase();
   const duplicate = existing.includes(cleanCode);
-  const valid = cleanCode.length >= 2 && name.trim().length >= 3 && !duplicate;
+  const valid =
+    cleanCode.length >= 2 &&
+    name.trim().length >= 3 &&
+    department.trim() !== "" &&
+    !duplicate;
 
   function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (valid) {
-      onSave(cleanCode, name.trim(), active);
+      onSave(cleanCode, name.trim(), department.trim(), active);
     }
   }
 
@@ -54,6 +59,13 @@ function AddProgramModal({ existing, onClose, onSave }: AddProgramModalProps) {
             value={name}
             placeholder="e.g. BSc Artificial Intelligence"
             onChange={(e) => setName(e.target.value)}
+          />
+          <label className="field-label programs-gap">Department</label>
+          <input
+            className="input"
+            value={department}
+            placeholder="e.g. Computer Science Department"
+            onChange={(e) => setDepartment(e.target.value)}
           />
           <div className="programs-active-box">
             <p className="programs-active-title">Active</p>

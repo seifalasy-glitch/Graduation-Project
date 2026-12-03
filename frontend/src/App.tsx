@@ -1,8 +1,10 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Navigate, Route, Routes, useNavigate } from "react-router-dom";
 import "./App.css";
 import { User } from "./types";
 import Login from "./Components/Login_components/Login";
+import ResetPassword from "./Components/Login_components/ResetPassword";
+import { clearToken, setSessionEndHandler } from "./backendApi";
 import AdminDashboard from "./Components/Admin_components/AdminDashboard";
 import DoctorDashboard from "./Components/Doctor_components/DoctorDashboard";
 import StudentDashboard from "./Components/Student_components/StudentDashboard";
@@ -17,9 +19,18 @@ function App() {
   }
 
   function handleLogout() {
+    clearToken();
     setUser(null);
     navigate("/login");
   }
+
+  // When the backend answers 401 (token expired or cancelled), go back to login.
+  useEffect(() => {
+    setSessionEndHandler(() => {
+      setUser(null);
+      navigate("/login");
+    });
+  }, [navigate]);
 
   let homePage = "/login";
   if (user !== null) {
@@ -38,6 +49,7 @@ function App() {
           )
         }
       />
+      <Route path="/reset-password" element={<ResetPassword />} />
       <Route
         path="/admin/*"
         element={

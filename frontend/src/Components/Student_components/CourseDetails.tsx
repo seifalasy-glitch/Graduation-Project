@@ -1,87 +1,51 @@
-import { useState } from "react";
 import Icon from "../Shared_components/Icon";
-import { CatalogItem, slotText } from "./StudentEnroll";
-import { addEnrollment, addMembership } from "../../academicApi";
-import { Enrollment, StudentGroup, User } from "../../types";
-import { hourText } from "../../format";
+import { slotText } from "./StudentEnroll";
+import { AvailableOffering } from "../../backendAcademic";
+import { hourNumber } from "../../courseHelpers";
+
+// One course of the registration catalog. Choosing it only adds it to the
+// student's list; nothing is enrolled until the advisor and the admin accept.
 
 type CourseDetailsProps = {
-  user: User;
-  item: CatalogItem;
-  held: CatalogItem[];
-  groups: StudentGroup[];
-  mine: Enrollment[];
+  item: AvailableOffering;
+  held: AvailableOffering[];
+  chosen: boolean;
+  editable: boolean;
   onClose: () => void;
-  onEnrolled: (enrollment: Enrollment) => void;
+  onToggle: () => void;
   onSchedule: () => void;
 };
 
-function clashWith(item: CatalogItem, held: CatalogItem[]) {
+// Another chosen course that meets at the same time (the backend checks this
+// too and answers SCHEDULE_CLASH).
+function clashWith(item: AvailableOffering, held: AvailableOffering[]) {
   return held.find(
     (other) =>
-      other.offering.id !== item.offering.id &&
-      other.offering.days.some((day) => item.offering.days.includes(day)) &&
-      other.offering.start_hour < item.offering.end_hour &&
-      item.offering.start_hour < other.offering.end_hour,
+      other.offeringId !== item.offeringId &&
+      other.schedule.some((a) =>
+        item.schedule.some(
+          (b) =>
+            a.dayOfWeek === b.dayOfWeek &&
+            hourNumber(a.startTime) < hourNumber(b.endTime) &&
+            hourNumber(b.startTime) < hourNumber(a.endTime),
+        ),
+      ),
   );
 }
 
 function CourseDetails({
-  user,
   item,
   held,
-  groups,
-  mine,
+  chosen,
+  editable,
   onClose,
-  onEnrolled,
+  onToggle,
   onSchedule,
 }: CourseDetailsProps) {
-  const [phase, setPhase] = useState("idle");
-  const [error, setError] = useState("");
-
-  const full = item.seatsLeft === 0;
+  const cap = item.capacity !== null ? item.capacity : 0;
+  const full = cap > 0 && item.seatsLeft === 0;
   const clash = clashWith(item, held);
-  const already = mine.some((e) => e.offering_id === item.offering.id);
-  const fill =
-    ((item.offering.capacity - item.seatsLeft) / item.offering.capacity) * 100;
-
-  async function handleEnroll() {
-    if (clash !== undefined) {
-      setPhase("conflict");
-      return;
-    }
-    if (full) {
-      setPhase("waitlisted");
-      return;
-    }
-    setPhase("checking");
-    try {
-      const enrollment = await addEnrollment({
-        student_user_id: user.id,
-        offering_id: item.offering.id,
-        program_id: 1,
-        status: "active",
-      });
-      const lecture = groups.find(
-        (g) => g.offering_id === item.offering.id && g.group_type === "lecture",
-      );
-      if (lecture !== undefined) {
-        await addMembership({
-          enrollment_id: enrollment.id,
-          group_id: lecture.id,
-          starts_at: new Date().toISOString().slice(0, 10),
-          ends_at: "2026-12-24",
-        });
-      }
-      onEnrolled(enrollment);
-      setPhase("success");
-    } catch (err) {
-      setError("Couldn't enroll, try again.");
-      setPhase("idle");
-    }
-  }
-
-  const done = phase === "success" || phase === "waitlisted";
+  const fill = cap > 0 ? ((cap - item.seatsLeft) / cap) * 100 : 0;
 
   return (
     <div>
@@ -94,164 +58,65 @@ function CourseDetails({
           </button>
         </p>
 
-        {done ? (
-          <div className="details-done">
-            <span className="details-done-icon">✓</span>
-            {phase === "success" ? (
-              <div>
-                <h2 className="details-done-title">
-                  Successfully Enrolled in {item.course.title}
-                </h2>
-                <p className="details-text">
-                  {item.course.course_code} · {slotText(item.offering)} ·{" "}
-                  {item.room}
-                </p>
-                <p className="subtle">
-                  It's been added to your schedule and Course Hub.
-                </p>
-              </div>
-            ) : (
-              <div>
-                <h2 className="details-done-title">You're on the waitlist</h2>
-                <p className="details-text">
-                  We'll notify you and enroll you automatically if a seat in{" "}
-                  {item.course.course_code} opens.
-                </p>
-              </div>
-            )}
-            <div className="details-done-actions">
-              <button className="btn-ghost" onClick={onClose}>
-                Back to catalog
-              </button>
-              <button className="btn-primary" onClick={onSchedule}>
-                View My Schedule
-              </button>
-            </div>
+        <div className="details-body">
+          <p className="details-code">
+            {item.course.courseCode} · Section {item.section} ·{" "}
+            {item.course.creditHours} credits
+          </p>
+          <h2 className="details-title">{item.course.title}</h2>
+          <p className="details-text">
+            {item.doctorNames.length > 0
+              ? item.doctorNames.join(", ")
+              : "Doctor to be announced"}
+          </p>
+
+          <p className="details-seats">
+            Seats
+            <span className={full ? "enroll-full" : ""}>
+              {cap === 0
+                ? "No limit"
+                : full
+                  ? "0/" + cap + " · Full"
+                  : item.seatsLeft + "/" + cap + " seats left"}
+            </span>
+          </p>
+          <div className="progress">
+            <div className="progress-fill" style={{ width: fill + "%" }} />
           </div>
-        ) : (
-          <div>
-            <div className="details-body">
-              <p className="details-code">
-                {item.course.course_code} · {item.course.credit_hours} credits
-              </p>
-              <h2 className="details-title">{item.course.title}</h2>
-              <p className="details-text">
-                {item.prof} · {item.course.dept}
-              </p>
 
-              <p className="details-seats">
-                Seats
-                <span className={full ? "enroll-full" : ""}>
-                  {full
-                    ? "0/" + item.offering.capacity + " · Full"
-                    : item.seatsLeft +
-                      "/" +
-                      item.offering.capacity +
-                      " seats left"}
-                </span>
-              </p>
-              <div className="progress">
-                <div className="progress-fill" style={{ width: fill + "%" }} />
-              </div>
+          <h3 className="details-h3">Schedule</h3>
+          {item.schedule.length === 0 ? (
+            <p className="details-text">No groups scheduled yet.</p>
+          ) : (
+            <p className="details-text">{slotText(item)}</p>
+          )}
+        </div>
 
-              <h3 className="details-h3">Schedule</h3>
-              <div className="details-schedule">
-                <div className="details-cell">
-                  <p className="subtle">Days</p>
-                  <b>{item.offering.days.join(" / ")}</b>
-                </div>
-                <div className="details-cell">
-                  <p className="subtle">Time</p>
-                  <b>
-                    {hourText(item.offering.start_hour)} –{" "}
-                    {hourText(item.offering.end_hour)}
-                  </b>
-                </div>
-                <div className="details-cell">
-                  <p className="subtle">Room</p>
-                  <b>{item.room}</b>
-                </div>
-              </div>
-
-              <h3 className="details-h3">Prerequisites</h3>
-              {item.course.prereqs.length === 0 ? (
-                <p className="details-text">None — open to all students.</p>
-              ) : (
-                <ul className="details-prereqs">
-                  {item.course.prereqs.map((code) => {
-                    const inProgress = held.some(
-                      (h) => h.course.course_code === code,
-                    );
-                    return (
-                      <li key={code} className="details-prereq">
-                        <span
-                          className={
-                            inProgress ? "details-check ok" : "details-check"
-                          }
-                        >
-                          {inProgress ? "✓" : "!"}
-                        </span>
-                        <b>{code}</b>
-                        <span className="subtle">
-                          {inProgress
-                            ? "In progress (concurrent)"
-                            : "Not completed"}
-                        </span>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-
-              <h3 className="details-h3">Syllabus summary</h3>
-              <p className="details-text">{item.course.syllabus}</p>
-              <p className="details-topics">
-                {item.course.topics.map((topic) => (
-                  <span key={topic} className="pill details-topic">
-                    {topic}
-                  </span>
-                ))}
-              </p>
-            </div>
-
-            <div className="details-foot">
-              {error !== "" && <p className="msg-error">{error}</p>}
-              {phase === "conflict" && clash !== undefined && (
-                <p className="msg-error">
-                  <b>Enrollment Failed:</b> This course schedule clashes with
-                  your existing enrollment in {clash.course.course_code} (
-                  {slotText(clash.offering)}).
-                </p>
-              )}
-              {already ? (
-                <button className="btn-ghost details-wide" onClick={onSchedule}>
-                  Already enrolled · View My Schedule
-                </button>
-              ) : phase === "conflict" ? (
-                <button className="btn-ghost details-wide" onClick={onClose}>
-                  Browse other courses
-                </button>
-              ) : full ? (
-                <button
-                  className="btn-ghost details-wide"
-                  onClick={handleEnroll}
-                >
-                  Join Waitlist
-                </button>
-              ) : (
-                <button
-                  className="btn-primary details-wide"
-                  disabled={phase === "checking"}
-                  onClick={handleEnroll}
-                >
-                  {phase === "checking"
-                    ? "Checking schedule…"
-                    : "Enroll in Course"}
-                </button>
-              )}
-            </div>
-          </div>
-        )}
+        <div className="details-foot">
+          {clash !== undefined && !chosen && (
+            <p className="msg-error">
+              <b>Schedule clash:</b> this course meets at the same time as{" "}
+              {clash.course.courseCode}.
+            </p>
+          )}
+          {!editable ? (
+            <button className="btn-ghost details-wide" onClick={onSchedule}>
+              Your request is with the advisor · View My Schedule
+            </button>
+          ) : chosen ? (
+            <button className="btn-ghost details-wide" onClick={onToggle}>
+              Remove from my registration
+            </button>
+          ) : (
+            <button
+              className="btn-primary details-wide"
+              disabled={full || clash !== undefined}
+              onClick={onToggle}
+            >
+              {full ? "Full" : "Add to my registration"}
+            </button>
+          )}
+        </div>
       </div>
     </div>
   );

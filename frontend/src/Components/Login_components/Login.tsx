@@ -4,6 +4,7 @@ import "../Shared_components/Pages.css";
 import { loginRequest } from "../../api";
 import { User } from "../../types";
 import SetPassword from "./SetPassword";
+import ForgotPassword from "./ForgotPassword";
 
 type LoginProps = {
   onLogin: (user: User) => void;
@@ -15,13 +16,14 @@ function Login({ onLogin }: LoginProps) {
   const [error, setError] = useState("");
   const [loading, setLoading] = useState(false);
   const [firstTimeUser, setFirstTimeUser] = useState<User | null>(null);
+  const [showForgot, setShowForgot] = useState(false);
 
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
 
     if (idOrEmail === "" || password === "") {
-      setError("Please enter your ID / email and password.");
+      setError("Please enter your email and password.");
       return;
     }
 
@@ -34,9 +36,7 @@ function Login({ onLogin }: LoginProps) {
         onLogin(user);
       }
     } catch (err) {
-      if (err instanceof Error && err.message === "Network Error") {
-        setError("Can't reach the server. Did you run: npm run server ?");
-      } else if (err instanceof Error) {
+      if (err instanceof Error) {
         setError(err.message);
       }
     }
@@ -58,7 +58,16 @@ function Login({ onLogin }: LoginProps) {
       <main className="login-main">
         <div className="login-card">
           {firstTimeUser !== null ? (
-            <SetPassword user={firstTimeUser} onDone={onLogin} />
+            <SetPassword
+              user={firstTimeUser}
+              temporaryPassword={password}
+              onDone={onLogin}
+            />
+          ) : showForgot ? (
+            <ForgotPassword
+              startEmail={idOrEmail}
+              onBack={() => setShowForgot(false)}
+            />
           ) : (
             <form onSubmit={handleSubmit} noValidate>
               <h1 className="login-title">Sign in</h1>
@@ -66,17 +75,25 @@ function Login({ onLogin }: LoginProps) {
 
               {error !== "" && <p className="login-error">{error}</p>}
 
-              <label className="login-label">ID / Email</label>
+              <label className="login-label">University Email</label>
               <input
                 className={inputClass}
+                type="email"
                 value={idOrEmail}
-                placeholder="e.g. FAC-2041 or name@edusync.edu"
+                placeholder="name@sci.asu.edu.eg"
                 onChange={(e) => setIdOrEmail(e.target.value)}
               />
 
               <div className="login-label-row">
                 <label className="login-label-inline">Password</label>
-                <button type="button" className="login-forgot">
+                <button
+                  type="button"
+                  className="login-forgot"
+                  onClick={() => {
+                    setError("");
+                    setShowForgot(true);
+                  }}
+                >
                   Forgot password?
                 </button>
               </div>
@@ -93,9 +110,9 @@ function Login({ onLogin }: LoginProps) {
               </button>
 
               <p className="login-hint">
-                Demo: admin@edusync.edu · alan.reyes@edusync.edu ·
-                maya.chen@edusync.edu (password 123456). ID NEW-1001 triggers
-                first-time setup.
+                Dev accounts: admin.dev@sci.asu.edu.eg ·
+                doctor.dev@sci.asu.edu.eg · student.dev@sci.asu.edu.eg
+                (password Edu@2026x).
               </p>
             </form>
           )}

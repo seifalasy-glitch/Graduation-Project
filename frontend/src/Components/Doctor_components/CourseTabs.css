@@ -531,3 +531,51 @@
   border-radius: 999px;
   background-color: #f1f1ef;
 }
+
+.groups-create-gap {
+  margin-top: 8px;
+}
+
+.ctab-gap {
+  margin-top: 16px;
+}
+
+.ctab-select {
+  width: 320px;
+}
+
+.warn-rules {
+  margin-top: 16px;
+}
+
+.warn-rule {
+  display: inline-block;
+  vertical-align: top;
+  width: 48.5%;
+  padding: 20px;
+}
+
+.warn-rule + .warn-rule {
+  margin-left: 3%;
+}
+
+.warn-rule-title {
+  position: relative;
+  font-size: 15px;
+}
+
+.warn-rule-switch {
+  position: absolute;
+  right: 0;
+  top: -2px;
+}
+
+.warn-limit {
+  display: inline-block;
+  width: 90px;
+  margin-right: 8px;
+}
+
+.warn-pdf {
+  margin-left: 8px;
+}

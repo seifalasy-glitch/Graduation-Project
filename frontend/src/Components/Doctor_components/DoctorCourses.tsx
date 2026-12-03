@@ -3,31 +3,17 @@ import { useNavigate, useParams } from "react-router-dom";
 import "./DoctorCourses.css";
 import Icon from "../Shared_components/Icon";
 import CourseManage from "./CourseManage";
+import { getMyTeachingGroups } from "../../backendAcademic";
+import { errorText } from "../../backendApi";
 import {
-  getCourses,
-  getEnrollments,
-  getGroups,
-  getOfferings,
-  getRooms,
-  getTeachingAssignments,
-  getTerms,
-} from "../../academicApi";
-import { getRecords, getSessions } from "../../learningApi";
-import {
-  getCourseInfo,
-  getDoctorOfferingIds,
-  CourseInfo,
+  BackendCourse,
+  groupText,
+  teachingToCourses,
 } from "../../courseHelpers";
-import {
-  AcademicTerm,
-  AttendanceRecord,
-  AttendanceSession,
-  Enrollment,
-  Room,
-  StudentGroup,
-  User,
-} from "../../types";
-import { hourText, nextClass, termName, weekOfTerm } from "../../format";
+import { User } from "../../types";
+import { nextClass } from "../../format";
+
+// Real backend: GET /me/teaching-groups, grouped by course.
 
 type DoctorCoursesProps = {
   user: User;
@@ -43,75 +29,30 @@ function DoctorCourses({ user, onNavigate }: DoctorCoursesProps) {
   if (offeringId !== undefined) {
     openId = Number(offeringId);
   }
-  const [courses, setCourses] = useState<CourseInfo[]>([]);
-  const [groups, setGroups] = useState<StudentGroup[]>([]);
-  const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
-  const [rooms, setRooms] = useState<Room[]>([]);
-  const [terms, setTerms] = useState<AcademicTerm[]>([]);
-  const [sessions, setSessions] = useState<AttendanceSession[]>([]);
-  const [records, setRecords] = useState<AttendanceRecord[]>([]);
+  const [courses, setCourses] = useState<BackendCourse[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
     async function loadData() {
       try {
-        const teaching = await getTeachingAssignments();
-        const groupList = await getGroups();
-        const ids = getDoctorOfferingIds(user.id, teaching, groupList);
-        setCourses(
-          getCourseInfo(ids, await getOfferings(), await getCourses()),
-        );
-        setGroups(groupList);
-        setEnrollments(await getEnrollments());
-        setRooms(await getRooms());
-        setTerms(await getTerms());
-        setSessions(await getSessions());
-        setRecords(await getRecords());
+        setCourses(teachingToCourses(await getMyTeachingGroups()));
       } catch (err) {
-        setError("Can't load your courses. Did you run: npm run server ?");
+        setError(errorText(err));
       }
     }
     loadData();
   }, [user.id]);
 
-  function getRoomName(roomId: number) {
-    const room = rooms.find((item) => item.id === roomId);
-    return room !== undefined ? room.name : "";
-  }
-
-  function getSections(offeringId: number) {
-    return groups
-      .filter((g) => g.offering_id === offeringId && g.group_type === "lecture")
-      .map((g) => g.label)
-      .join(" & ");
-  }
-
-  function getAttendance(offeringId: number) {
-    const groupIds = groups
-      .filter((g) => g.offering_id === offeringId)
-      .map((g) => g.id);
-    const sessionIds = sessions
-      .filter((s) => groupIds.includes(s.group_id))
-      .map((s) => s.id);
-    const list = records.filter((r) => sessionIds.includes(r.session_id));
-    if (list.length === 0) {
-      return 0;
+  function attendanceText(info: BackendCourse) {
+    if (info.attendancePercent === null) {
+      return "—";
     }
-    return Math.round(
-      (list.filter((r) => r.status !== "absent").length / list.length) * 100,
-    );
+    return Math.round(Number(info.attendancePercent)) + "%";
   }
 
-  const activeTerm = terms.find((term) => term.status === "Active");
   let termLine = "";
-  if (activeTerm !== undefined) {
-    const week = weekOfTerm(activeTerm.start_date, activeTerm.end_date);
-    termLine =
-      termName(activeTerm.term_type, activeTerm.academic_year) +
-      " · Week " +
-      week.week +
-      " of " +
-      week.total;
+  if (courses.length > 0) {
+    termLine = courses[0].termLabel;
   }
 
   const opened = courses.find((info) => info.offering.id === openId);
@@ -120,9 +61,6 @@ function DoctorCourses({ user, onNavigate }: DoctorCoursesProps) {
       <CourseManage
         info={opened}
         color={courseColors[courses.indexOf(opened) % 4]}
-        sections={getSections(opened.offering.id)}
-        roomName={getRoomName(opened.offering.room_id)}
-        attendance={getAttendance(opened.offering.id)}
         onBack={() => navigate("/doctor/courses")}
         onNavigate={onNavigate}
       />
@@ -131,9 +69,7 @@ function DoctorCourses({ user, onNavigate }: DoctorCoursesProps) {
 
   let total = 0;
   courses.forEach((info) => {
-    total =
-      total +
-      enrollments.filter((e) => e.offering_id === info.offering.id).length;
+    total = total + info.enrolledCount;
   });
 
   return (
@@ -148,9 +84,7 @@ function DoctorCourses({ user, onNavigate }: DoctorCoursesProps) {
 
       <div className="dcourses-list">
         {courses.map((info, index) => {
-          const enrolled = enrollments.filter(
-            (e) => e.offering_id === info.offering.id,
-          ).length;
+          const enrolled = info.enrolledCount;
           return (
             <div key={info.offering.id} className="dcourses-card">
               <div className="dcourses-card-top">
@@ -159,15 +93,11 @@ function DoctorCourses({ user, onNavigate }: DoctorCoursesProps) {
                     className="dcourses-dot"
                     style={{ backgroundColor: courseColors[index % 4] }}
                   />
-                  <b>{info.course.course_code}</b> ·{" "}
-                  {getSections(info.offering.id)}
+                  <b>{info.course.course_code}</b> · {info.termLabel}
                 </p>
                 <h2 className="dcourses-name">{info.course.title}</h2>
                 <p className="dcourses-meta">
-                  {info.offering.days.join("/")}{" "}
-                  {hourText(info.offering.start_hour)} –{" "}
-                  {hourText(info.offering.end_hour)} ·{" "}
-                  {getRoomName(info.offering.room_id)}
+                  {info.groups.map((g) => groupText(g)).join("  ·  ")}
                 </p>
                 <span className="dcourses-next">
                   {nextClass(info.offering.days, info.offering.start_hour)}
@@ -180,14 +110,17 @@ function DoctorCourses({ user, onNavigate }: DoctorCoursesProps) {
                     {enrolled}
                     <span className="dcourses-cap">
                       {" "}
-                      / {info.offering.capacity}
+                      /{" "}
+                      {info.offering.capacity > 0
+                        ? info.offering.capacity
+                        : "no limit"}
                     </span>
                   </p>
                 </div>
                 <div className="dcourses-stat">
                   <p className="dcourses-stat-label">Avg. attendance</p>
                   <p className="dcourses-stat-value">
-                    {getAttendance(info.offering.id)}%
+                    {attendanceText(info)}
                   </p>
                 </div>
               </div>

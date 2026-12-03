@@ -464,3 +464,32 @@
   font-size: 16px;
   font-weight: 600;
 }
+
+.live-fields {
+  margin-top: 4px;
+}
+
+.live-field {
+  display: inline-block;
+  vertical-align: top;
+  width: 48.5%;
+}
+
+.live-field.right {
+  margin-left: 3%;
+}
+
+.live-check {
+  font-size: 14px;
+}
+
+.live-check-note {
+  margin-top: 8px;
+}
+
+.live-mark.late {
+  right: 78px;
+  background-color: #ffffff;
+  border: 1px solid #e9e9e7;
+  color: #b54708;
+}

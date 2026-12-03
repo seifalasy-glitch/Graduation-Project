@@ -4,140 +4,119 @@ import CourseRoster from "./CourseRoster";
 import CourseMaterials from "./CourseMaterials";
 import StudentGroups from "./StudentGroups";
 import KnowledgeBase from "./KnowledgeBase";
+import CourseAttendance from "./CourseAttendance";
+import AttendanceWarnings from "./AttendanceWarnings";
 import {
-  getEnrollments,
-  getGroups,
-  getMemberships,
-  getUsers,
-} from "../../academicApi";
-import {
-  getGradeItems,
-  getMaterials,
-  getRecords,
-  getSessions,
-  getStudentGrades,
-} from "../../learningApi";
-import { CourseInfo } from "../../courseHelpers";
-import {
-  AttendanceRecord,
-  AttendanceSession,
-  CourseMaterial,
   Enrollment,
-  GradeItem,
-  GroupMembership,
-  StudentGrade,
-  StudentGroup,
-  User,
-} from "../../types";
-import { nextClass, hourText } from "../../format";
+  getGroups,
+  getOfferingEnrollments,
+  Group,
+} from "../../backendAcademic";
+import { getAttendanceSummary, SummaryRow } from "../../backendAttendance";
+import { errorText } from "../../backendApi";
+import { getMaterials } from "../../learningApi";
+import { BackendCourse, groupText } from "../../courseHelpers";
+import { CourseMaterial } from "../../types";
+import { nextClass } from "../../format";
+
+// Real backend: enrollments, groups and the attendance summary of the course.
+// "Syllabus & Materials" and "AI Knowledge Base" still use the mock data
+// (the materials endpoints are in the contract but not built in the backend yet).
 
 type CourseManageProps = {
-  info: CourseInfo;
+  info: BackendCourse;
   color: string;
-  sections: string;
-  roomName: string;
-  attendance: number;
   onBack: () => void;
   onNavigate: (page: string) => void;
 };
 
 export type RosterRow = {
   enrollment: Enrollment;
-  student: User;
   attended: number;
   total: number;
-  percent: number;
+  percent: number | null;
 };
 
-function CourseManage({
-  info,
-  color,
-  sections,
-  roomName,
-  attendance,
-  onBack,
-  onNavigate,
-}: CourseManageProps) {
+function CourseManage({ info, color, onBack, onNavigate }: CourseManageProps) {
+  const offeringId = info.offering.id;
   const [tab, setTab] = useState("roster");
   const [enrollments, setEnrollments] = useState<Enrollment[]>([]);
-  const [users, setUsers] = useState<User[]>([]);
-  const [groups, setGroups] = useState<StudentGroup[]>([]);
-  const [memberships, setMemberships] = useState<GroupMembership[]>([]);
-  const [sessions, setSessions] = useState<AttendanceSession[]>([]);
-  const [records, setRecords] = useState<AttendanceRecord[]>([]);
-  const [gradeItems, setGradeItems] = useState<GradeItem[]>([]);
-  const [grades, setGrades] = useState<StudentGrade[]>([]);
+  const [summary, setSummary] = useState<SummaryRow[]>([]);
+  const [groups, setGroups] = useState<Group[]>([]);
   const [materials, setMaterials] = useState<CourseMaterial[]>([]);
   const [error, setError] = useState("");
+  const [reload, setReload] = useState(0);
 
   useEffect(() => {
     async function loadData() {
       try {
-        const all = await getEnrollments();
-        setEnrollments(all.filter((e) => e.offering_id === info.offering.id));
-        setUsers(await getUsers());
-        setGroups(
-          (await getGroups()).filter((g) => g.offering_id === info.offering.id),
-        );
-        setMemberships(await getMemberships());
-        setSessions(await getSessions());
-        setRecords(await getRecords());
-        setGradeItems(
-          (await getGradeItems()).filter(
-            (g) => g.offering_id === info.offering.id,
-          ),
-        );
-        setGrades(await getStudentGrades());
-        setMaterials(await getMaterials(info.offering.id));
+        setEnrollments(await getOfferingEnrollments(offeringId));
+        setGroups(await getGroups(offeringId));
+        setSummary(await getAttendanceSummary(offeringId));
       } catch (err) {
-        setError("Can't load this course. Did you run: npm run server ?");
+        setError(errorText(err));
+      }
+      try {
+        setMaterials(await getMaterials(offeringId));
+      } catch (err) {
+        setMaterials([]);
       }
     }
     loadData();
-  }, [info.offering.id]);
-
-  const groupIds = groups.map((g) => g.id);
-  const sessionIds = sessions
-    .filter((s) => groupIds.includes(s.group_id))
-    .map((s) => s.id);
+  }, [offeringId, reload]);
 
   const rows: RosterRow[] = [];
   enrollments.forEach((enrollment) => {
-    const student = users.find((u) => u.id === enrollment.student_user_id);
-    if (student === undefined) {
+    if (enrollment.status !== "ACTIVE") {
       return;
     }
-    const mine = records.filter(
-      (r) =>
-        r.enrollment_id === enrollment.id && sessionIds.includes(r.session_id),
-    );
-    const attended = mine.filter((r) => r.status !== "absent").length;
-    const percent =
-      mine.length > 0 ? Math.round((attended / mine.length) * 100) : 100;
+    const line = summary.find((s) => s.enrollmentId === enrollment.enrollmentId);
+    let attended = 0;
+    let total = 0;
+    let percent: number | null = null;
+    if (line !== undefined) {
+      attended = line.present + line.late;
+      total = line.sessionsTotal;
+      if (line.attendancePercent !== null) {
+        percent = Math.round(Number(line.attendancePercent));
+      }
+    }
     rows.push({
       enrollment: enrollment,
-      student: student,
       attended: attended,
-      total: mine.length,
+      total: total,
       percent: percent,
     });
   });
 
-  const atRisk = rows.filter((row) => row.percent < 75).length;
+  const atRisk = rows.filter((row) => row.percent !== null && row.percent < 75)
+    .length;
+
+  let attendance = "—";
+  if (info.attendancePercent !== null) {
+    attendance = Math.round(Number(info.attendancePercent)) + "%";
+  }
 
   const stats = [
     { label: "Enrolled", value: String(rows.length) },
-    { label: "Avg. attendance", value: attendance + "%" },
+    { label: "Avg. attendance", value: attendance },
     { label: "Below 75%", value: String(atRisk) },
-    { label: "Materials", value: String(materials.length) },
+    { label: "Groups", value: String(groups.length) },
   ];
 
   const tabs = [
     { id: "roster", label: "Course Roster · " + rows.length },
-    { id: "materials", label: "Syllabus & Materials" },
     { id: "groups", label: "Student Groups" },
+    { id: "attendance", label: "Attendance Sessions" },
+    { id: "warnings", label: "Absence Warnings" },
+    { id: "materials", label: "Syllabus & Materials" },
     { id: "knowledge", label: "AI Knowledge Base" },
   ];
+
+  let firstGroup = 0;
+  if (info.groups.length > 0) {
+    firstGroup = info.groups[0].groupId;
+  }
 
   return (
     <div className="dcourses">
@@ -146,12 +125,11 @@ function CourseManage({
       </button>
       <p className="dcourses-code dmanage-code">
         <span className="dcourses-dot" style={{ backgroundColor: color }} />
-        <b>{info.course.course_code}</b> · {sections} · Fall 2026
+        <b>{info.course.course_code}</b> · {info.termLabel}
       </p>
       <h1 className="dcourses-title">{info.course.title}</h1>
       <p className="dmanage-meta">
-        {info.offering.days.join("/")} {hourText(info.offering.start_hour)} –{" "}
-        {hourText(info.offering.end_hour)} · {roomName} · Next session{" "}
+        {info.groups.map((g) => groupText(g)).join("  ·  ")} · Next session{" "}
         {nextClass(info.offering.days, info.offering.start_hour)}
       </p>
 
@@ -160,14 +138,14 @@ function CourseManage({
       <section className="dmanage-actions">
         <button
           className="dmanage-action primary"
-          onClick={() => onNavigate("attendance")}
+          onClick={() => onNavigate("attendance?group=" + firstGroup)}
         >
           <span className="dmanage-action-icon">
             <Icon name="qr" />
           </span>
           <span className="dmanage-action-text">
             <b>Start QR Attendance</b>
-            <span>Launch a live session for {roomName}</span>
+            <span>Launch a live session for one of your groups</span>
           </span>
           <span className="dmanage-action-arrow">
             <Icon name="arrow" />
@@ -182,7 +160,7 @@ function CourseManage({
           </span>
           <span className="dmanage-action-text">
             <b>Create Assignment</b>
-            <span>Draft, attach files, and set a due date</span>
+            <span>Instructions, files and a due date</span>
           </span>
           <span className="dmanage-action-arrow">
             <Icon name="arrow" />
@@ -211,29 +189,27 @@ function CourseManage({
         ))}
       </div>
 
-      {tab === "roster" && (
-        <CourseRoster rows={rows} gradeItems={gradeItems} grades={grades} />
+      {tab === "roster" && <CourseRoster rows={rows} />}
+      {tab === "groups" && (
+        <StudentGroups
+          offeringId={offeringId}
+          rows={rows}
+          groups={groups}
+          onChanged={() => setReload(reload + 1)}
+        />
       )}
+      {tab === "attendance" && <CourseAttendance groups={groups} />}
+      {tab === "warnings" && <AttendanceWarnings offeringId={offeringId} />}
       {tab === "materials" && (
         <CourseMaterials
-          offeringId={info.offering.id}
+          offeringId={offeringId}
           materials={materials}
           onChange={setMaterials}
         />
       )}
-      {tab === "groups" && (
-        <StudentGroups
-          offeringId={info.offering.id}
-          rows={rows}
-          groups={groups}
-          memberships={memberships}
-          onGroupsChange={setGroups}
-          onMembershipsChange={setMemberships}
-        />
-      )}
       {tab === "knowledge" && (
         <KnowledgeBase
-          offeringId={info.offering.id}
+          offeringId={offeringId}
           materials={materials}
           onChange={setMaterials}
         />

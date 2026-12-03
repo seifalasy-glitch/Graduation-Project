@@ -1,23 +1,35 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import "./CourseTabs.css";
 import Icon from "../Shared_components/Icon";
 import { RosterRow } from "./CourseManage";
-import { addGroup, addMembership, deleteMembership } from "../../academicApi";
-import { GroupMembership, StudentGroup } from "../../types";
+import { weekDays } from "../Admin_components/OfferingGroups";
+import {
+  addGroup,
+  addMember,
+  endMembership,
+  getMembers,
+  Group,
+  GroupType,
+  Membership,
+} from "../../backendAcademic";
+import { errorText } from "../../backendApi";
+import { groupText, groupTypeName } from "../../courseHelpers";
+
+// Real backend: /offerings/{id}/groups, /groups/{id}/members,
+// /group-memberships/{id}. Group types are Lecture and Lab only.
+// Removing a student ends the membership today (it is kept in the history).
 
 type StudentGroupsProps = {
   offeringId: number;
   rows: RosterRow[];
-  groups: StudentGroup[];
-  memberships: GroupMembership[];
-  onGroupsChange: (groups: StudentGroup[]) => void;
-  onMembershipsChange: (memberships: GroupMembership[]) => void;
+  groups: Group[];
+  onChanged: () => void;
 };
 
 function getInitials(name: string) {
   let text = "";
   name.split(" ").forEach((part) => {
-    if (text.length < 2) {
+    if (text.length < 2 && part !== "") {
       text = text + part[0];
     }
   });
@@ -28,49 +40,62 @@ function StudentGroups({
   offeringId,
   rows,
   groups,
-  memberships,
-  onGroupsChange,
-  onMembershipsChange,
+  onChanged,
 }: StudentGroupsProps) {
   const [selectedId, setSelectedId] = useState(0);
+  const [members, setMembers] = useState<Membership[]>([]);
   const [creating, setCreating] = useState(false);
-  const [name, setName] = useState("");
+  const [groupType, setGroupType] = useState<GroupType>("PRACTICAL");
+  const [label, setLabel] = useState("");
+  const [day, setDay] = useState("SUNDAY");
+  const [startTime, setStartTime] = useState("10:00");
+  const [endTime, setEndTime] = useState("12:00");
   const [search, setSearch] = useState("");
   const [error, setError] = useState("");
 
-  let found = groups.find((g) => g.id === selectedId);
+  // The current members of every group of the course.
+  useEffect(() => {
+    async function loadMembers() {
+      try {
+        let all: Membership[] = [];
+        for (const group of groups) {
+          all = [...all, ...(await getMembers(group.groupId))];
+        }
+        setMembers(all);
+      } catch (err) {
+        setError(errorText(err));
+      }
+    }
+    loadMembers();
+  }, [groups]);
+
+  let found = groups.find((g) => g.groupId === selectedId);
   if (found === undefined && groups.length > 0) {
     found = groups[0];
   }
   const selected = found;
 
   function membersOf(groupId: number) {
-    return memberships.filter((m) => m.group_id === groupId);
-  }
-
-  function isSection(group: StudentGroup) {
-    return group.group_type === "lecture";
+    return members.filter((m) => m.groupId === groupId && m.endsAt === null);
   }
 
   async function handleCreate(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
-    if (name.trim() === "") {
-      return;
-    }
+    setError("");
     try {
-      const saved = await addGroup({
-        offering_id: offeringId,
-        group_type: name.toLowerCase().startsWith("section")
-          ? "lecture"
-          : "study",
-        label: name.trim(),
+      const saved = await addGroup(offeringId, {
+        groupType: groupType,
+        label: label.trim(),
+        dayOfWeek: day,
+        startTime: startTime,
+        endTime: endTime,
       });
-      onGroupsChange([...groups, saved]);
-      setSelectedId(saved.id);
-      setName("");
+      setSelectedId(saved.groupId);
+      setLabel("");
       setCreating(false);
+      onChanged();
     } catch (err) {
-      setError("Couldn't create the group, try again.");
+      setError(errorText(err));
     }
   }
 
@@ -78,53 +103,79 @@ function StudentGroups({
     if (selected === undefined) {
       return;
     }
-    const existing = memberships.find(
-      (m) =>
-        m.group_id === selected.id && m.enrollment_id === row.enrollment.id,
+    setError("");
+    const existing = membersOf(selected.groupId).find(
+      (m) => m.enrollmentId === row.enrollment.enrollmentId,
     );
     try {
       if (existing !== undefined) {
-        await deleteMembership(existing.id);
-        onMembershipsChange(memberships.filter((m) => m.id !== existing.id));
+        const ended = await endMembership(existing.membershipId);
+        setMembers(
+          members.map((m) =>
+            m.membershipId === ended.membershipId ? ended : m,
+          ),
+        );
       } else {
-        const saved = await addMembership({
-          enrollment_id: row.enrollment.id,
-          group_id: selected.id,
-          starts_at: "2026-09-14",
-          ends_at: "2026-12-24",
-        });
-        onMembershipsChange([...memberships, saved]);
+        // A student is in one group of each type: moving them ends the old one.
+        let list = members;
+        const old = members.find(
+          (m) =>
+            m.endsAt === null &&
+            m.enrollmentId === row.enrollment.enrollmentId &&
+            groups.some(
+              (g) =>
+                g.groupId === m.groupId &&
+                g.groupType === selected.groupType &&
+                g.groupId !== selected.groupId,
+            ),
+        );
+        if (old !== undefined) {
+          const ended = await endMembership(old.membershipId);
+          list = list.map((m) =>
+            m.membershipId === ended.membershipId ? ended : m,
+          );
+        }
+        const saved = await addMember(
+          selected.groupId,
+          row.enrollment.enrollmentId,
+        );
+        setMembers([...list, saved]);
       }
     } catch (err) {
-      setError("Couldn't update the group, try again.");
+      setError(errorText(err));
     }
   }
 
-  function otherSection(row: RosterRow) {
-    if (selected === undefined || !isSection(selected)) {
+  // A student can be in one group of each type, show where else they are.
+  function otherGroup(row: RosterRow) {
+    if (selected === undefined) {
       return "";
     }
     const other = groups.find(
       (g) =>
-        isSection(g) &&
-        g.id !== selected.id &&
-        membersOf(g.id).some((m) => m.enrollment_id === row.enrollment.id),
+        g.groupType === selected.groupType &&
+        g.groupId !== selected.groupId &&
+        membersOf(g.groupId).some(
+          (m) => m.enrollmentId === row.enrollment.enrollmentId,
+        ),
     );
     return other !== undefined ? other.label : "";
   }
 
-  const unassigned = rows.filter(
+  const noLecture = rows.filter(
     (row) =>
       !groups.some(
         (g) =>
-          isSection(g) &&
-          membersOf(g.id).some((m) => m.enrollment_id === row.enrollment.id),
+          g.groupType === "LECTURE" &&
+          membersOf(g.groupId).some(
+            (m) => m.enrollmentId === row.enrollment.enrollmentId,
+          ),
       ),
   ).length;
 
   const text = search.toLowerCase();
   const list = rows.filter((row) =>
-    (row.student.name + " " + row.student.university_id)
+    (row.enrollment.student.fullName + " " + row.enrollment.student.universityId)
       .toLowerCase()
       .includes(text),
   );
@@ -134,10 +185,10 @@ function StudentGroups({
       <div className="ctab-head">
         <h2 className="ctab-title">Student Groups</h2>
         <p className="ctab-desc">
-          Split the roster into sections or study groups.{" "}
-          {unassigned > 0 && (
+          Split the roster into lecture and lab groups.{" "}
+          {noLecture > 0 && (
             <span className="ctab-warn">
-              {unassigned} students have no section.
+              {noLecture} students have no lecture group.
             </span>
           )}
         </p>
@@ -155,50 +206,76 @@ function StudentGroups({
         <div className="groups-list">
           {groups.map((group) => (
             <button
-              key={group.id}
+              key={group.groupId}
               className={
-                selected !== undefined && selected.id === group.id
+                selected !== undefined && selected.groupId === group.groupId
                   ? "groups-item active"
                   : "groups-item"
               }
-              onClick={() => setSelectedId(group.id)}
+              onClick={() => setSelectedId(group.groupId)}
             >
               <span className="groups-item-top">
-                <b>{group.label}</b>
+                <b>
+                  {groupTypeName(group.groupType)} {group.label}
+                </b>
                 <span className="groups-count">
-                  {membersOf(group.id).length}
+                  {membersOf(group.groupId).length}
                 </span>
               </span>
               <span className="groups-item-bottom">
                 <span className="ctab-small">
-                  {isSection(group) ? "Section" : "Study group"}
+                  {groupText(group).split(" · ")[1]}
                 </span>
                 <span className="groups-faces">
-                  {membersOf(group.id)
+                  {membersOf(group.groupId)
                     .slice(0, 4)
-                    .map((m) => {
-                      const row = rows.find(
-                        (r) => r.enrollment.id === m.enrollment_id,
-                      );
-                      return (
-                        <span key={m.id} className="groups-face">
-                          {row !== undefined
-                            ? getInitials(row.student.name)
-                            : "?"}
-                        </span>
-                      );
-                    })}
+                    .map((m) => (
+                      <span key={m.membershipId} className="groups-face">
+                        {getInitials(m.student.fullName)}
+                      </span>
+                    ))}
                 </span>
               </span>
             </button>
           ))}
           {creating && (
             <form className="groups-create" onSubmit={handleCreate}>
-              <input
+              <select
                 className="input"
-                value={name}
-                placeholder="Group name, e.g. Section C"
-                onChange={(e) => setName(e.target.value)}
+                value={groupType}
+                onChange={(e) => setGroupType(e.target.value as GroupType)}
+              >
+                <option value="LECTURE">Lecture</option>
+                <option value="PRACTICAL">Lab</option>
+              </select>
+              <input
+                className="input groups-create-gap"
+                value={label}
+                placeholder="Label, e.g. B or L2"
+                onChange={(e) => setLabel(e.target.value)}
+              />
+              <select
+                className="input groups-create-gap"
+                value={day}
+                onChange={(e) => setDay(e.target.value)}
+              >
+                {weekDays.map((d) => (
+                  <option key={d} value={d}>
+                    {d.charAt(0) + d.slice(1).toLowerCase()}
+                  </option>
+                ))}
+              </select>
+              <input
+                className="input groups-create-gap"
+                type="time"
+                value={startTime}
+                onChange={(e) => setStartTime(e.target.value)}
+              />
+              <input
+                className="input groups-create-gap"
+                type="time"
+                value={endTime}
+                onChange={(e) => setEndTime(e.target.value)}
               />
               <div className="groups-create-actions">
                 <button
@@ -210,7 +287,7 @@ function StudentGroups({
                 </button>
                 <button
                   className="btn-primary btn-small"
-                  disabled={name.trim() === ""}
+                  disabled={label.trim() === ""}
                 >
                   Create
                 </button>
@@ -223,9 +300,11 @@ function StudentGroups({
           <div className="card groups-assign">
             <div className="groups-assign-head">
               <p>
-                <b>Assign to {selected.label}</b>
+                <b>
+                  Assign to {groupTypeName(selected.groupType)} {selected.label}
+                </b>
                 <span className="ctab-small groups-selected">
-                  {membersOf(selected.id).length} selected
+                  {membersOf(selected.groupId).length} selected
                 </span>
               </p>
               <label className="ctab-search groups-search">
@@ -240,12 +319,12 @@ function StudentGroups({
             </div>
             <ul className="groups-roster">
               {list.map((row) => {
-                const on = membersOf(selected.id).some(
-                  (m) => m.enrollment_id === row.enrollment.id,
+                const on = membersOf(selected.groupId).some(
+                  (m) => m.enrollmentId === row.enrollment.enrollmentId,
                 );
-                const other = otherSection(row);
+                const other = otherGroup(row);
                 return (
-                  <li key={row.enrollment.id}>
+                  <li key={row.enrollment.enrollmentId}>
                     <label className={on ? "groups-row on" : "groups-row"}>
                       <input
                         className="checkbox"
@@ -254,12 +333,12 @@ function StudentGroups({
                         onChange={() => toggle(row)}
                       />
                       <span className="groups-face big">
-                        {getInitials(row.student.name)}
+                        {getInitials(row.enrollment.student.fullName)}
                       </span>
                       <span className="groups-row-text">
-                        <b>{row.student.name}</b>
+                        <b>{row.enrollment.student.fullName}</b>
                         <span className="ctab-small">
-                          {row.student.university_id}
+                          {row.enrollment.student.universityId}
                         </span>
                       </span>
                       {other !== "" && (
@@ -273,6 +352,12 @@ function StudentGroups({
               })}
             </ul>
           </div>
+        )}
+        {groups.length === 0 && (
+          <p className="empty">
+            No groups yet. The admin creates the first group, then you can add
+            more here.
+          </p>
         )}
       </div>
     </section>

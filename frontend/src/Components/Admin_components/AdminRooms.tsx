@@ -2,9 +2,11 @@ import { useEffect, useState } from "react";
 import "./AdminRooms.css";
 import PageHead from "../Shared_components/PageHead";
 import Icon from "../Shared_components/Icon";
-import RoomForm from "./RoomForm";
-import { addRoom, getRooms } from "../../academicApi";
-import { Room } from "../../types";
+import RoomForm, { RoomInput } from "./RoomForm";
+import { addRoom, getRooms, Room } from "../../backendAcademic";
+import { errorText } from "../../backendApi";
+
+// Real backend: GET/POST /rooms.
 
 function AdminRooms() {
   const [rooms, setRooms] = useState<Room[]>([]);
@@ -18,7 +20,7 @@ function AdminRooms() {
       try {
         setRooms(await getRooms());
       } catch (err) {
-        setError("Can't load rooms. Did you run: npm run server ?");
+        setError(errorText(err));
       }
     }
     loadRooms();
@@ -32,22 +34,34 @@ function AdminRooms() {
     return () => clearTimeout(timer);
   }, [banner]);
 
-  async function handleSave(room: Omit<Room, "id">) {
+  async function handleSave(room: RoomInput) {
+    setError("");
     try {
       const saved = await addRoom(room);
       setRooms([saved, ...rooms]);
-      setShowForm(false);
       setBanner(saved.name);
     } catch (err) {
-      setError("Couldn't save the room, try again.");
+      setError(errorText(err));
     }
+    setShowForm(false);
+  }
+
+  function networkText(room: Room) {
+    if (room.networkMode === "LOCAL_ROUTER") {
+      return room.ssid !== null ? room.ssid : "";
+    }
+    return room.subnet !== null ? room.subnet : "";
   }
 
   const text = search.toLowerCase();
   const visible = rooms.filter((room) =>
-    (room.name + room.building + room.network).toLowerCase().includes(text),
+    (room.name + room.building + networkText(room))
+      .toLowerCase()
+      .includes(text),
   );
-  const routers = rooms.filter((room) => room.network_mode === "router").length;
+  const routers = rooms.filter(
+    (room) => room.networkMode === "LOCAL_ROUTER",
+  ).length;
 
   const stats = [
     { label: "Active rooms", value: rooms.length },
@@ -113,13 +127,13 @@ function AdminRooms() {
                 <th>Capacity</th>
                 <th>Network mode</th>
                 <th>Network</th>
-                <th>Status</th>
+                <th>Code</th>
               </tr>
             </thead>
             <tbody>
               {visible.map((room) => (
                 <tr
-                  key={room.id}
+                  key={room.roomId}
                   className={banner === room.name ? "rooms-new" : ""}
                 >
                   <td className="rooms-strong">{room.name}</td>
@@ -128,32 +142,23 @@ function AdminRooms() {
                   <td>
                     <span
                       className={
-                        room.network_mode === "router"
+                        room.networkMode === "LOCAL_ROUTER"
                           ? "pill purple"
                           : "pill blue"
                       }
                     >
-                      {room.network_mode === "router"
+                      {room.networkMode === "LOCAL_ROUTER"
                         ? "Local Router"
                         : "Campus Wi-Fi"}
                     </span>
                   </td>
                   <td className="rooms-network">
-                    {room.network}
-                    {room.mac_address !== "" && (
-                      <span className="rooms-mac">{room.mac_address}</span>
+                    {networkText(room)}
+                    {room.routerMac !== null && room.routerMac !== "" && (
+                      <span className="rooms-mac">{room.routerMac}</span>
                     )}
                   </td>
-                  <td className="muted">
-                    <span
-                      className={
-                        room.status === "Active"
-                          ? "rooms-dot"
-                          : "rooms-dot pending"
-                      }
-                    />
-                    {room.status}
-                  </td>
+                  <td className="muted">{room.roomCode}</td>
                 </tr>
               ))}
               {visible.length === 0 && (

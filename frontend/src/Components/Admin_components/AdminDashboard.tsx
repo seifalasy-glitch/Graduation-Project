@@ -12,12 +12,14 @@ import AdminPrograms from "./AdminPrograms";
 import AdminRooms from "./AdminRooms";
 import AdminAuditLogs from "./AdminAuditLogs";
 import AdminHelpdesk from "./AdminHelpdesk";
+import RegistrationRequests from "../Shared_components/RegistrationRequests";
 import { MenuItem, User } from "../../types";
 
 const menuItems: MenuItem[] = [
   { id: "home", label: "Dashboard", icon: "grid" },
   { id: "users", label: "User Management", icon: "users" },
   { id: "enrollments", label: "Enrollments", icon: "link" },
+  { id: "registrations", label: "Registrations", icon: "check" },
   { id: "terms", label: "Academic Terms", icon: "calendar" },
   { id: "programs", label: "Academic Programs", icon: "book" },
   { id: "rooms", label: "Rooms Setup", icon: "door" },
@@ -90,7 +92,7 @@ function AdminDashboard({ user, onUserChange, onLogout }: AdminDashboardProps) {
             path="users"
             element={
               <div className="page">
-                <AdminUsers />
+                <AdminUsers currentUserId={user.backend_id} />
               </div>
             }
           />
@@ -99,6 +101,14 @@ function AdminDashboard({ user, onUserChange, onLogout }: AdminDashboardProps) {
             element={
               <div className="page">
                 <AdminEnrollments />
+              </div>
+            }
+          />
+          <Route
+            path="registrations"
+            element={
+              <div className="page">
+                <RegistrationRequests who="admin" />
               </div>
             }
           />
