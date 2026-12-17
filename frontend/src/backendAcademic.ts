@@ -1,3 +1,4 @@
+import { localDate } from "./format";
 import { backend, BulkImportResult, ApiUser } from "./backendApi";
 
 // The academic part of the real backend: programs, terms, courses, offerings,
@@ -84,9 +85,9 @@ export type Group = {
   offeringId: number;
   groupType: GroupType;
   label: string;
-  dayOfWeek: string;
-  startTime: string;
-  endTime: string;
+  dayOfWeek: string | null;
+  startTime: string | null;
+  endTime: string | null;
   memberCount: number;
 };
 
@@ -115,7 +116,6 @@ export type MyEnrollment = {
   termLabel: string;
   programName: string;
   doctorNames: string[];
-  attendancePercent: number | null;
   groups: Group[];
 };
 
@@ -128,7 +128,6 @@ export type TeachingGroup = {
   termLabel: string;
   enrolledCount: number;
   capacity: number | null;
-  avgAttendancePercent: number | null;
 };
 
 export type AdminStats = {
@@ -140,7 +139,6 @@ export type AdminStats = {
   currentTermOfferings: number;
   rooms: number;
   pendingRegistrations: number;
-  openTickets: number;
 };
 
 export type StudentProfile = {
@@ -163,9 +161,9 @@ export type PlanCourse = {
 export type ScheduleSlot = {
   groupType: GroupType;
   label: string;
-  dayOfWeek: string;
-  startTime: string;
-  endTime: string;
+  dayOfWeek: string | null;
+  startTime: string | null;
+  endTime: string | null;
 };
 
 export type AvailableOffering = {
@@ -213,10 +211,6 @@ export type Registration = {
 
 // ---------- Small helpers ----------
 
-function today() {
-  return new Date().toISOString().slice(0, 10);
-}
-
 // Saves a file the backend sent (Excel template, PDF list...).
 export function saveBlob(data: Blob, fileName: string) {
   const link = document.createElement("a");
@@ -254,7 +248,12 @@ export async function addProgram(body: {
 
 export async function updateProgram(
   programId: number,
-  changes: { code?: string; name?: string; department?: string; active?: boolean },
+  changes: {
+    code?: string;
+    name?: string;
+    department?: string;
+    active?: boolean;
+  },
 ) {
   const response = await backend.patch<Program>(
     `/programs/${programId}`,
@@ -302,6 +301,19 @@ export async function addTerm(body: {
   return response.data;
 }
 
+export async function updateTerm(
+  id: number,
+  changes: {
+    academicYear: string;
+    termType: TermType;
+    startDate: string;
+    endDate: string;
+  },
+) {
+  const response = await backend.patch<Term>("/terms/" + id, changes);
+  return response.data;
+}
+
 // ---------- Courses (catalog) ----------
 
 export async function getCourses() {
@@ -315,6 +327,18 @@ export async function addCourse(body: {
   creditHours: number;
 }) {
   const response = await backend.post<Course>("/courses", body);
+  return response.data;
+}
+
+export async function updateCourse(
+  id: number,
+  changes: {
+    courseCode: string;
+    title: string;
+    creditHours: number;
+  },
+) {
+  const response = await backend.patch<Course>("/courses/" + id, changes);
   return response.data;
 }
 
@@ -347,6 +371,18 @@ export async function addOffering(body: {
   return response.data;
 }
 
+export async function updateOffering(
+  id: number,
+  changes: {
+    section: string;
+    capacity?: number;
+    courseworkMax: number;
+  },
+) {
+  const response = await backend.patch<Offering>("/offerings/" + id, changes);
+  return response.data;
+}
+
 // ---------- Rooms ----------
 
 export async function getRooms() {
@@ -365,6 +401,23 @@ export async function addRoom(body: {
   subnet: string;
 }) {
   const response = await backend.post<Room>("/rooms", body);
+  return response.data;
+}
+
+export async function updateRoom(
+  id: number,
+  changes: {
+    roomCode: string;
+    name: string;
+    building: string;
+    capacity: number;
+    networkMode: NetworkMode;
+    ssid: string;
+    routerMac: string;
+    subnet: string;
+  },
+) {
+  const response = await backend.patch<Room>("/rooms/" + id, changes);
   return response.data;
 }
 
@@ -433,7 +486,9 @@ export async function importEnrollments(
 // ---------- Groups, members and teaching assignments ----------
 
 export async function getGroups(offeringId: number) {
-  const response = await backend.get<Group[]>(`/offerings/${offeringId}/groups`);
+  const response = await backend.get<Group[]>(
+    `/offerings/${offeringId}/groups`,
+  );
   return response.data;
 }
 
@@ -454,6 +509,20 @@ export async function addGroup(
   return response.data;
 }
 
+export async function updateGroup(
+  id: number,
+  changes: {
+    groupType: GroupType;
+    label: string;
+    dayOfWeek: string;
+    startTime: string;
+    endTime: string;
+  },
+) {
+  const response = await backend.patch<Group>("/groups/" + id, changes);
+  return response.data;
+}
+
 export async function getMembers(groupId: number) {
   const response = await backend.get<Membership[]>(
     `/groups/${groupId}/members`,
@@ -464,7 +533,7 @@ export async function getMembers(groupId: number) {
 export async function addMember(groupId: number, enrollmentId: number) {
   const response = await backend.post<Membership>(
     `/groups/${groupId}/members`,
-    { enrollmentId: enrollmentId, startsAt: today() },
+    { enrollmentId: enrollmentId, startsAt: localDate() },
   );
   return response.data;
 }
@@ -473,7 +542,7 @@ export async function addMember(groupId: number, enrollmentId: number) {
 export async function endMembership(membershipId: number) {
   const response = await backend.patch<Membership>(
     `/group-memberships/${membershipId}`,
-    { endsAt: today() },
+    { endsAt: localDate() },
   );
   return response.data;
 }
@@ -491,7 +560,7 @@ export async function addTeachingAssignment(
 ) {
   const response = await backend.post<TeachingAssignment>(
     `/groups/${groupId}/teaching-assignments`,
-    { doctorUserId: doctorUserId, startsAt: today() },
+    { doctorUserId: doctorUserId, startsAt: localDate() },
   );
   return response.data;
 }
@@ -499,7 +568,7 @@ export async function addTeachingAssignment(
 export async function endTeachingAssignment(assignmentId: number) {
   const response = await backend.patch<TeachingAssignment>(
     `/teaching-assignments/${assignmentId}`,
-    { endsAt: today() },
+    { endsAt: localDate() },
   );
   return response.data;
 }
@@ -578,7 +647,10 @@ export async function getMyRegistration(termId: number) {
   return response.data;
 }
 
-export async function saveMyRegistration(termId: number, offeringIds: number[]) {
+export async function saveMyRegistration(
+  termId: number,
+  offeringIds: number[],
+) {
   const response = await backend.put<Registration>("/me/registration", {
     termId: termId,
     offeringIds: offeringIds,
@@ -587,10 +659,9 @@ export async function saveMyRegistration(termId: number, offeringIds: number[]) 
 }
 
 export async function submitMyRegistration(termId: number) {
-  const response = await backend.post<Registration>(
-    "/me/registration/submit",
-    { termId: termId },
-  );
+  const response = await backend.post<Registration>("/me/registration/submit", {
+    termId: termId,
+  });
   return response.data;
 }
 

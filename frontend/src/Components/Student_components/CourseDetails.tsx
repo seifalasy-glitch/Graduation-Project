@@ -1,7 +1,7 @@
 import Icon from "../Shared_components/Icon";
 import { slotText } from "./StudentEnroll";
 import { AvailableOffering } from "../../backendAcademic";
-import { hourNumber } from "../../courseHelpers";
+import { overlaps } from "../../courseHelpers";
 
 // One course of the registration catalog. Choosing it only adds it to the
 // student's list; nothing is enrolled until the advisor and the admin accept.
@@ -22,14 +22,7 @@ function clashWith(item: AvailableOffering, held: AvailableOffering[]) {
   return held.find(
     (other) =>
       other.offeringId !== item.offeringId &&
-      other.schedule.some((a) =>
-        item.schedule.some(
-          (b) =>
-            a.dayOfWeek === b.dayOfWeek &&
-            hourNumber(a.startTime) < hourNumber(b.endTime) &&
-            hourNumber(b.startTime) < hourNumber(a.endTime),
-        ),
-      ),
+      other.schedule.some((a) => item.schedule.some((b) => overlaps(a, b))),
   );
 }
 

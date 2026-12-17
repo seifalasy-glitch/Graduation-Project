@@ -1,3 +1,4 @@
+import { matchesStudent } from "../../format";
 import { useEffect, useState } from "react";
 import "./AdminEnrollments.css";
 import "./AdminUsers.css";
@@ -24,7 +25,13 @@ import {
   updateEnrollment,
 } from "../../backendAcademic";
 import { ApiUser, BulkImportResult, errorText } from "../../backendApi";
-import { currentTerm, groupText, termLabelOf } from "../../courseHelpers";
+import {
+  currentTerm,
+  groupText,
+  overlaps,
+  scheduled,
+  termLabelOf,
+} from "../../courseHelpers";
 
 // Real backend: offerings, enrollments, groups, teaching assignments and the
 // enrollment Excel import (API contract "Enrollment" and "Bulk import").
@@ -33,6 +40,8 @@ function AdminEnrollments() {
   const [terms, setTerms] = useState<Term[]>([]);
   const [termId, setTermId] = useState("");
   const [offerings, setOfferings] = useState<Offering[]>([]);
+  const [refresh, setRefresh] = useState(0);
+  const [loadingRoster, setLoadingRoster] = useState(false);
   const [offeringId, setOfferingId] = useState("");
   const [programs, setPrograms] = useState<Program[]>([]);
   const [students, setStudents] = useState<ApiUser[]>([]);
@@ -79,42 +88,63 @@ function AdminEnrollments() {
 
   // The offerings of the chosen term.
   useEffect(() => {
+    let cancelled = false;
     async function loadOfferings() {
       if (termId === "") {
         return;
       }
       try {
-        setOfferings(await getOfferings(Number(termId)));
+        const list = await getOfferings(Number(termId));
+        if (cancelled) return;
+        setOfferings(list);
         setOfferingId("");
       } catch (err) {
-        setError(errorText(err));
+        if (!cancelled) setError(errorText(err));
       }
     }
     loadOfferings();
+    return () => {
+      cancelled = true;
+    };
   }, [termId]);
 
   // Groups and enrollments of the chosen offering.
   useEffect(() => {
+    let cancelled = false;
     async function loadOffering() {
       if (offeringId === "") {
+        setLoadingRoster(false);
         setGroups([]);
         setEnrollments([]);
         return;
       }
       try {
-        setGroups(await getGroups(Number(offeringId)));
-        setEnrollments(await getOfferingEnrollments(Number(offeringId)));
+        setLoadingRoster(true);
+        const list = await getGroups(Number(offeringId));
+        const roster = await getOfferingEnrollments(Number(offeringId));
+        if (cancelled) return;
+        setGroups(list);
+        setEnrollments(roster);
       } catch (err) {
-        setError(errorText(err));
+        if (!cancelled) setError(errorText(err));
+      } finally {
+        if (!cancelled) setLoadingRoster(false);
       }
     }
+    setGroups([]);
+    setEnrollments([]);
+    setError("");
+    setSeatEdits({});
     loadOffering();
     setPicked([]);
     setLectureId("");
     setLabId("");
     setResult(null);
     setFile(null);
-  }, [offeringId]);
+    return () => {
+      cancelled = true;
+    };
+  }, [offeringId, refresh]);
 
   async function reloadOffering() {
     try {
@@ -125,7 +155,9 @@ function AdminEnrollments() {
     }
   }
 
-  const offering = offerings.find((o) => String(o.offeringId) === offeringId);
+  const offering = loadingRoster
+    ? undefined
+    : offerings.find((o) => String(o.offeringId) === offeringId);
   let capacity = 0;
   if (offering !== undefined && offering.capacity !== null) {
     capacity = offering.capacity;
@@ -137,7 +169,7 @@ function AdminEnrollments() {
   const visibleStudents = students.filter(
     (item) =>
       !active.some((e) => e.student.userId === item.userId) &&
-      (item.fullName + item.universityId).toLowerCase().includes(studentText),
+      matchesStudent(item, studentText),
   );
   const allOn =
     visibleStudents.length > 0 &&
@@ -145,7 +177,17 @@ function AdminEnrollments() {
 
   const lectures = groups.filter((g) => g.groupType === "LECTURE");
   const labs = groups.filter((g) => g.groupType === "PRACTICAL");
-  const ready = offering !== undefined && programId !== "" && picked.length > 0;
+  const lecture = lectures.find((g) => String(g.groupId) === lectureId);
+  const lab = labs.find((g) => String(g.groupId) === labId);
+  const issue =
+    (lectureId && (!lecture || !scheduled(lecture))) ||
+    (labId && (!lab || !scheduled(lab)))
+      ? "Select a group with a confirmed time or leave it unassigned."
+      : lecture && lab && overlaps(lecture, lab)
+        ? "The lecture and lab overlap. Choose a different group."
+        : "";
+  const ready =
+    !issue && offering !== undefined && programId !== "" && picked.length > 0;
 
   function toggleStudent(userId: number) {
     if (picked.includes(userId)) {
@@ -174,12 +216,13 @@ function AdminEnrollments() {
   }
 
   async function handleSave() {
-    if (offering === undefined) {
+    if (!ready || saving || offering === undefined) {
       return;
     }
     setSaving(true);
     setError("");
     let saved = 0;
+    let incomplete = "";
     try {
       for (const userId of picked) {
         const enrollment = await addEnrollment(offering.offeringId, {
@@ -187,12 +230,15 @@ function AdminEnrollments() {
           programId: Number(programId),
           seatNo: "",
         });
+        incomplete =
+          students.find((s) => s.userId === userId)?.fullName || "A student";
         if (lectureId !== "") {
           await addMember(Number(lectureId), enrollment.enrollmentId);
         }
         if (labId !== "") {
           await addMember(Number(labId), enrollment.enrollmentId);
         }
+        incomplete = "";
         saved = saved + 1;
       }
       setToast(
@@ -201,8 +247,13 @@ function AdminEnrollments() {
       );
       setPicked([]);
     } catch (err) {
+      setPicked([]);
       setError(
-        (saved > 0 ? saved + " students were enrolled, then: " : "") +
+        (incomplete
+          ? incomplete +
+            " was enrolled. Check their group assignments before continuing. "
+          : "") +
+          (saved > 0 ? saved + " completed. " : "") +
           errorText(err),
       );
     }
@@ -228,6 +279,12 @@ function AdminEnrollments() {
   }
 
   async function handleWithdraw(enrollment: Enrollment) {
+    if (
+      !window.confirm(
+        "Withdraw " + enrollment.student.fullName + " from this course?",
+      )
+    )
+      return;
     setError("");
     try {
       await updateEnrollment(enrollment.enrollmentId, { status: "WITHDRAWN" });
@@ -323,7 +380,12 @@ function AdminEnrollments() {
           <select
             className="input"
             value={termId}
-            onChange={(e) => setTermId(e.target.value)}
+            disabled={saving || importing}
+            onChange={(e) => {
+              setOfferingId("");
+              setOfferings([]);
+              setTermId(e.target.value);
+            }}
           >
             {terms.map((term) => (
               <option key={term.termId} value={term.termId}>
@@ -338,6 +400,7 @@ function AdminEnrollments() {
           <select
             className={offeringId === "" ? "input placeholder" : "input"}
             value={offeringId}
+            disabled={saving || importing}
             onChange={(e) => setOfferingId(e.target.value)}
           >
             <option value="">Choose a course section…</option>
@@ -347,6 +410,7 @@ function AdminEnrollments() {
               </option>
             ))}
           </select>
+          {loadingRoster && <p className="empty">Loading course...</p>}
           {offerings.length === 0 && termId !== "" && (
             <p className="enroll-hint">
               This term has no courses yet. Add them in Academic Terms.
@@ -384,10 +448,11 @@ function AdminEnrollments() {
 
           {offering !== undefined && tab === "groups" && (
             <OfferingGroups
+              key={offering.offeringId}
               offeringId={offering.offeringId}
               groups={groups}
               doctors={doctors}
-              onChanged={reloadOffering}
+              onChanged={() => setRefresh((value) => value + 1)}
             />
           )}
 
@@ -446,6 +511,11 @@ function AdminEnrollments() {
                 Enroll Students
                 <span className="field-hint">{picked.length} selected</span>
               </label>
+              {issue && (
+                <p className="msg-error" role="alert">
+                  {issue}
+                </p>
+              )}
               <div className="enroll-students">
                 <div className="enroll-students-bar">
                   <span className="subtle">
@@ -467,7 +537,9 @@ function AdminEnrollments() {
                     return (
                       <li key={item.userId}>
                         <label
-                          className={on ? "enroll-student on" : "enroll-student"}
+                          className={
+                            on ? "enroll-student on" : "enroll-student"
+                          }
                         >
                           <input
                             className="checkbox"
@@ -497,7 +569,7 @@ function AdminEnrollments() {
 
           {offering !== undefined && tab === "enrolled" && (
             <div className="table-wrap enroll-block">
-              <table className="table">
+              <table className="table responsive-table">
                 <thead>
                   <tr>
                     <th>Student</th>
@@ -516,8 +588,10 @@ function AdminEnrollments() {
                           <b>{item.student.fullName}</b>
                           <p className="subtle">{item.student.universityId}</p>
                         </td>
-                        <td className="muted">{item.programName}</td>
-                        <td>
+                        <td data-label="Program" className="muted">
+                          {item.programName}
+                        </td>
+                        <td data-label="Seat no.">
                           <input
                             className="input enroll-seat"
                             value={
@@ -544,7 +618,7 @@ function AdminEnrollments() {
                             </button>
                           )}
                         </td>
-                        <td>
+                        <td data-label="Status">
                           <span
                             className={
                               item.status === "ACTIVE" ? "pill green" : "pill"
@@ -603,7 +677,9 @@ function AdminEnrollments() {
                         ? file.name
                         : "Choose the Excel file"}
                   </span>
-                  <span className="users-drop-sub">.xlsx made from the template</span>
+                  <span className="users-drop-sub">
+                    .xlsx made from the template
+                  </span>
                   <input
                     className="hidden-input"
                     type="file"
@@ -614,7 +690,7 @@ function AdminEnrollments() {
 
                 {result !== null && result.errorCount > 0 && (
                   <div className="table-wrap enroll-block">
-                    <table className="table">
+                    <table className="table responsive-table">
                       <thead>
                         <tr>
                           <th>Row</th>
@@ -625,9 +701,15 @@ function AdminEnrollments() {
                       <tbody>
                         {result.errors.map((row, index) => (
                           <tr key={index}>
-                            <td className="users-strong">Row {row.rowNo}</td>
-                            <td className="muted">{row.column || "—"}</td>
-                            <td className="users-issue">{row.message}</td>
+                            <td data-label="Row" className="users-strong">
+                              Row {row.rowNo}
+                            </td>
+                            <td data-label="Column" className="muted">
+                              {row.column || "—"}
+                            </td>
+                            <td data-label="Issue" className="users-issue">
+                              {row.message}
+                            </td>
                           </tr>
                         ))}
                       </tbody>
@@ -692,7 +774,10 @@ function AdminEnrollments() {
             <Icon name="check" />
             {saving ? "Saving…" : "Save Enrollments"}
           </button>
-          <button className="btn-ghost enroll-full" onClick={() => setPicked([])}>
+          <button
+            className="btn-ghost enroll-full"
+            onClick={() => setPicked([])}
+          >
             Reset
           </button>
           {!ready && tab === "students" && (

@@ -1,12 +1,8 @@
-import {
-  Course,
-  CourseOffering,
-  StudentGroup,
-  TeachingAssignment,
-  User,
-} from "./types";
+import { hourText, localDate } from "./format";
+import { Course, CourseOffering } from "./types";
 import {
   Group,
+  ScheduleSlot,
   MyEnrollment,
   TeachingGroup,
   Term,
@@ -17,64 +13,8 @@ export type CourseInfo = {
   course: Course;
 };
 
-export function getDoctorOfferingIds(
-  doctorId: number,
-  teaching: TeachingAssignment[],
-  groups: StudentGroup[],
-) {
-  const ids: number[] = [];
-  teaching.forEach((item) => {
-    if (item.doctor_user_id !== doctorId) {
-      return;
-    }
-    const group = groups.find((g) => g.id === item.group_id);
-    if (group !== undefined && !ids.includes(group.offering_id)) {
-      ids.push(group.offering_id);
-    }
-  });
-  return ids;
-}
-
-export function getCourseInfo(
-  offeringIds: number[],
-  offerings: CourseOffering[],
-  courses: Course[],
-) {
-  const list: CourseInfo[] = [];
-  offeringIds.forEach((id) => {
-    const offering = offerings.find((o) => o.id === id);
-    if (offering === undefined) {
-      return;
-    }
-    const course = courses.find((c) => c.id === offering.course_id);
-    if (course !== undefined) {
-      list.push({ offering: offering, course: course });
-    }
-  });
-  return list;
-}
-
-export function getLectureDoctor(
-  offeringId: number,
-  groups: StudentGroup[],
-  teaching: TeachingAssignment[],
-  users: User[],
-) {
-  const group = groups.find(
-    (g) => g.offering_id === offeringId && g.group_type === "lecture",
-  );
-  if (group === undefined) {
-    return undefined;
-  }
-  const assignment = teaching.find((t) => t.group_id === group.id);
-  if (assignment === undefined) {
-    return undefined;
-  }
-  return users.find((u) => u.id === assignment.doctor_user_id);
-}
-
 // ---------- Real backend → the shapes the screens already use ----------
-// The doctor and student screens were built on CourseInfo (mock data).
+// The doctor and student cards are built on CourseInfo.
 // These helpers turn the backend's /me/teaching-groups and /me/enrollments
 // answers into CourseInfo so the same cards and pages keep working.
 
@@ -82,7 +22,6 @@ export type BackendCourse = CourseInfo & {
   termLabel: string;
   groups: Group[];
   doctorNames: string[];
-  attendancePercent: number | null;
   enrolledCount: number;
   enrollmentId: number;
   programName: string;
@@ -115,63 +54,128 @@ export function groupTypeName(groupType: string) {
   return groupType === "LECTURE" ? "Lecture" : "Lab";
 }
 
-// "Lecture A · Sun 10:00–12:00"
-export function groupText(group: Group) {
+export function groupCode(type: string, label: string) {
+  const prefix = type === "LECTURE" ? /^lecture\s+/i : /^lab\s+/i;
+  const code = label.trim().replace(prefix, "").trim();
+  return /^[a-z]+\d*$/i.test(code) && code.length <= 4
+    ? code.toUpperCase()
+    : code;
+}
+export function groupName(group: ScheduleSlot) {
   return (
     groupTypeName(group.groupType) +
     " " +
-    group.label +
-    " · " +
-    dayShort(group.dayOfWeek) +
-    " " +
-    group.startTime +
-    "–" +
-    group.endTime
+    groupCode(group.groupType, group.label)
   );
+}
+
+type TimedSlot = { dayOfWeek: string; startTime: string; endTime: string };
+export function scheduled(
+  slot: ScheduleSlot,
+): slot is ScheduleSlot & TimedSlot {
+  return !!(
+    slot.dayOfWeek &&
+    slot.startTime &&
+    slot.endTime &&
+    slot.startTime < slot.endTime
+  );
+}
+export function scheduleText(slot: ScheduleSlot) {
+  if (!scheduled(slot)) return "Not scheduled";
+  return (
+    dayShort(slot.dayOfWeek) +
+    " " +
+    slot.startTime.slice(0, 5) +
+    " - " +
+    slot.endTime.slice(0, 5)
+  );
+}
+export function groupText(group: ScheduleSlot) {
+  return groupName(group) + " \u00b7 " + scheduleText(group);
+}
+
+export function overlaps(a: ScheduleSlot, b: ScheduleSlot) {
+  return (
+    scheduled(a) &&
+    scheduled(b) &&
+    a.dayOfWeek === b.dayOfWeek &&
+    hourNumber(a.startTime) < hourNumber(b.endTime) &&
+    hourNumber(b.startTime) < hourNumber(a.endTime)
+  );
+}
+
+export function scheduleWarnings(
+  courses: BackendCourse[],
+  offeringId?: number,
+) {
+  const entries = courses.flatMap((c) =>
+    c.groups.map((group) => ({ group, course: c })),
+  );
+  const warnings: string[] = [];
+  for (let index = 0; index < entries.length; index++) {
+    const a = entries[index];
+    const name = a.course.course.course_code + " " + groupName(a.group);
+    const here = !offeringId || a.course.offering.id === offeringId;
+    if (here && !scheduled(a.group))
+      warnings.push(name + " has no confirmed time.");
+    for (const b of entries.slice(index + 1)) {
+      if (!here && b.course.offering.id !== offeringId) continue;
+      if (
+        a.course.termLabel === b.course.termLabel &&
+        overlaps(a.group, b.group)
+      ) {
+        warnings.push(
+          "Schedule conflict between " +
+            name +
+            " (" +
+            scheduleText(a.group) +
+            ") and " +
+            b.course.course.course_code +
+            " " +
+            groupText(b.group) +
+            ". Contact the department.",
+        );
+      }
+    }
+  }
+  return warnings.join(" ");
+}
+// Every group has its own start time (a lab can start later than a lecture).
+export function nextClass(groups: Group[]) {
+  const names = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+  const now = new Date();
+  const time = now.getHours() + now.getMinutes() / 60;
+  let nearest = Infinity;
+  let result = "Not scheduled";
+  for (const group of groups) {
+    if (!scheduled(group)) continue;
+    const day = dayShort(group.dayOfWeek);
+    const start = hourNumber(group.startTime);
+    let days = (names.indexOf(day) - now.getDay() + 7) % 7;
+    if (days === 0 && start < time) days = 7;
+    const distance = days * 24 + start - time;
+    if (distance < nearest) {
+      nearest = distance;
+      const label = days === 0 ? "Today" : days === 1 ? "Tomorrow" : day;
+      result = label + " \u00b7 " + hourText(start);
+    }
+  }
+  return result;
 }
 
 function makeCourse(
   offeringId: number,
   courseCode: string,
   courseTitle: string,
-  groups: Group[],
   capacity: number | null,
 ): CourseInfo {
-  let main = groups.find((g) => g.groupType === "LECTURE");
-  if (main === undefined && groups.length > 0) {
-    main = groups[0];
-  }
-  const days: string[] = [];
-  groups.forEach((g) => {
-    if (!days.includes(dayShort(g.dayOfWeek))) {
-      days.push(dayShort(g.dayOfWeek));
-    }
-  });
   return {
     offering: {
       id: offeringId,
-      course_id: 0,
-      term_id: 0,
-      section: "",
-      capacity: capacity !== null ? capacity : 0,
-      coursework_max: 0,
-      days: days,
-      start_hour: main !== undefined ? hourNumber(main.startTime) : 0,
-      end_hour: main !== undefined ? hourNumber(main.endTime) : 0,
-      room_id: 0,
+      capacity: capacity ?? 0,
       emoji: emojis[offeringId % emojis.length],
-      syllabus_progress: 0,
     },
-    course: {
-      id: 0,
-      course_code: courseCode,
-      title: courseTitle,
-      credit_hours: 0,
-      dept: "",
-      prereqs: [],
-      syllabus: "",
-      topics: [],
-    },
+    course: { course_code: courseCode, title: courseTitle },
   };
 }
 
@@ -189,46 +193,27 @@ export function teachingToCourses(list: TeachingGroup[]) {
         item.offeringId,
         item.courseCode,
         item.courseTitle,
-        [item.group],
         item.capacity,
       ),
       termLabel: item.termLabel,
       groups: [item.group],
       doctorNames: [],
-      attendancePercent: item.avgAttendancePercent,
       enrolledCount: item.enrolledCount,
       enrollmentId: 0,
       programName: "",
     });
   });
-  // Recalculate days and times now that every group is in.
-  return result.map((c) => {
-    const fixed = makeCourse(
-      c.offering.id,
-      c.course.course_code,
-      c.course.title,
-      c.groups,
-      c.offering.capacity,
-    );
-    return { ...c, offering: fixed.offering };
-  });
+  return result;
 }
 
 // Student: one entry per enrollment.
 export function enrollmentsToCourses(list: MyEnrollment[]) {
   return list.map((item) => {
     const course: BackendCourse = {
-      ...makeCourse(
-        item.offeringId,
-        item.courseCode,
-        item.courseTitle,
-        item.groups,
-        null,
-      ),
+      ...makeCourse(item.offeringId, item.courseCode, item.courseTitle, null),
       termLabel: item.termLabel,
       groups: item.groups,
       doctorNames: item.doctorNames,
-      attendancePercent: item.attendancePercent,
       enrolledCount: 0,
       enrollmentId: item.enrollmentId,
       programName: item.programName,
@@ -265,12 +250,12 @@ export function termLabelOf(term: Term) {
 
 // The term running today, or undefined between terms.
 export function currentTerm(terms: Term[]) {
-  const now = new Date().toISOString().slice(0, 10);
+  const now = localDate();
   return terms.find((t) => t.startDate <= now && now <= t.endDate);
 }
 
 export function termStatus(term: Term) {
-  const now = new Date().toISOString().slice(0, 10);
+  const now = localDate();
   if (term.endDate < now) {
     return "Ended";
   }

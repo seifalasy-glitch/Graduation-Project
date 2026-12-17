@@ -1,8 +1,10 @@
+import { useLocation } from "react-router-dom";
 import { useEffect, useState } from "react";
 import "./AdminUsers.css";
 import PageHead from "../Shared_components/PageHead";
 import Toast from "../Shared_components/Toast";
 import Icon from "../Shared_components/Icon";
+import FileUpload from "../Shared_components/FileUpload/FileUpload";
 import AdminUserModal from "./AdminUserModal";
 import StudentProfileModal from "./StudentProfileModal";
 import {
@@ -37,7 +39,6 @@ type Confirm = { kind: "reset" | "disable" | "enable"; user: ApiUser };
 function AdminUsers({ currentUserId }: AdminUsersProps) {
   const [stage, setStage] = useState("idle");
   const [file, setFile] = useState<File | null>(null);
-  const [drag, setDrag] = useState(false);
   const [checking, setChecking] = useState(false);
   const [saving, setSaving] = useState(false);
   const [result, setResult] = useState<BulkImportResult | null>(null);
@@ -49,8 +50,18 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
   const [totalUsers, setTotalUsers] = useState(0);
   const [totalPages, setTotalPages] = useState(0);
   const [page, setPage] = useState(0);
-  const [search, setSearch] = useState("");
-  const [query, setQuery] = useState("");
+  const location = useLocation();
+  const [search, setSearch] = useState<string>(location.state?.filter || "");
+  useEffect(() => {
+    if (location.state?.filter) {
+      setSearch(location.state.filter);
+      setRoleFilter("");
+      setStatusFilter("");
+      setQuery(location.state.filter);
+      setPage(0);
+    }
+  }, [location]);
+  const [query, setQuery] = useState(search);
   const [roleFilter, setRoleFilter] = useState("");
   const [statusFilter, setStatusFilter] = useState("");
   const [loading, setLoading] = useState(false);
@@ -71,6 +82,7 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
   const [reload, setReload] = useState(0);
 
   useEffect(() => {
+    let cancelled = false;
     async function loadUsers() {
       setLoading(true);
       try {
@@ -81,15 +93,19 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
           page: page,
           size: PAGE_SIZE,
         });
+        if (cancelled) return;
         setUsers(data.items);
         setTotalUsers(data.page.totalItems);
         setTotalPages(data.page.totalPages);
       } catch (err) {
-        setError(errorText(err));
+        if (!cancelled) setError(errorText(err));
       }
-      setLoading(false);
+      if (!cancelled) setLoading(false);
     }
     loadUsers();
+    return () => {
+      cancelled = true;
+    };
   }, [query, roleFilter, statusFilter, page, reload]);
 
   function loadUsers() {
@@ -122,21 +138,6 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
       setStage("idle");
     }
     setChecking(false);
-  }
-
-  function handlePick(e: React.ChangeEvent<HTMLInputElement>) {
-    if (e.target.files && e.target.files.length > 0) {
-      checkFile(e.target.files[0]);
-    }
-    e.target.value = "";
-  }
-
-  function handleDrop(e: React.DragEvent<HTMLLabelElement>) {
-    e.preventDefault();
-    setDrag(false);
-    if (e.dataTransfer.files.length > 0) {
-      checkFile(e.dataTransfer.files[0]);
-    }
   }
 
   function reset() {
@@ -321,7 +322,10 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
               {copied ? "Copied" : "Copy"}
             </button>
           </span>
-          <button className="users-replace" onClick={() => setTempPassword(null)}>
+          <button
+            className="users-replace"
+            onClick={() => setTempPassword(null)}
+          >
             Done
           </button>
         </div>
@@ -341,31 +345,11 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
 
         <div className="users-import-body">
           {stage === "idle" && (
-            <label
-              className={drag ? "users-drop over" : "users-drop"}
-              onDragOver={(e) => {
-                e.preventDefault();
-                setDrag(true);
-              }}
-              onDragLeave={() => setDrag(false)}
-              onDrop={handleDrop}
-            >
-              <span className="users-drop-icon">
-                <Icon name="upload" size={24} />
-              </span>
-              <span className="users-drop-title">
-                Drag and drop your Excel file here
-              </span>
-              <span className="users-drop-sub">
-                or <b>browse</b> · .xlsx made from the template
-              </span>
-              <input
-                className="hidden-input"
-                type="file"
-                accept=".xlsx"
-                onChange={handlePick}
-              />
-            </label>
+            <FileUpload
+              accept=".xlsx"
+              onFile={checkFile}
+              disabled={checking || saving}
+            />
           )}
 
           {stage === "checking" && (
@@ -391,7 +375,7 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
               </div>
               <h3 className="users-h3">Validation Errors</h3>
               <div className="table-wrap">
-                <table className="table">
+                <table className="table responsive-table">
                   <thead>
                     <tr>
                       <th>Row</th>
@@ -403,12 +387,18 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
                   <tbody>
                     {result.errors.map((row, index) => (
                       <tr key={index}>
-                        <td className="users-strong">Row {row.rowNo}</td>
-                        <td className="muted">{row.column || "—"}</td>
-                        <td>
+                        <td data-label="Row" className="users-strong">
+                          Row {row.rowNo}
+                        </td>
+                        <td data-label="Column" className="muted">
+                          {row.column || "—"}
+                        </td>
+                        <td data-label="Code">
                           <code className="users-code">{row.code}</code>
                         </td>
-                        <td className="users-issue">{row.message}</td>
+                        <td data-label="Issue" className="users-issue">
+                          {row.message}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -440,7 +430,7 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
               </div>
               <h3 className="users-h3">Preview</h3>
               <div className="table-wrap">
-                <table className="table">
+                <table className="table responsive-table">
                   <thead>
                     <tr>
                       <th>New accounts</th>
@@ -451,10 +441,18 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
                   </thead>
                   <tbody>
                     <tr>
-                      <td className="users-strong">{result.toCreate}</td>
-                      <td className="users-strong">{result.toUpdate}</td>
-                      <td className="muted">{result.unchanged}</td>
-                      <td className="muted">{result.totalRows}</td>
+                      <td data-label="New accounts" className="users-strong">
+                        {result.toCreate}
+                      </td>
+                      <td data-label="Name updates" className="users-strong">
+                        {result.toUpdate}
+                      </td>
+                      <td data-label="Unchanged" className="muted">
+                        {result.unchanged}
+                      </td>
+                      <td data-label="Total rows" className="muted">
+                        {result.totalRows}
+                      </td>
                     </tr>
                   </tbody>
                 </table>
@@ -517,7 +515,7 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
         </div>
 
         <div className="table-wrap users-table">
-          <table className="table">
+          <table className="table responsive-table">
             <thead>
               <tr>
                 <th>Name</th>
@@ -548,9 +546,13 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
                         <span className="users-name-ar">{item.fullNameAr}</span>
                       )}
                     </td>
-                    <td className="muted">{item.universityId}</td>
-                    <td className="muted">{item.email}</td>
-                    <td>
+                    <td data-label="University ID" className="muted">
+                      {item.universityId}
+                    </td>
+                    <td data-label="Email" className="muted">
+                      {item.email}
+                    </td>
+                    <td data-label="Role">
                       {item.roles.map((role) => (
                         <span
                           key={role}
@@ -560,11 +562,13 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
                         </span>
                       ))}
                     </td>
-                    <td className="muted">
+                    <td data-label="Status" className="muted">
                       <span className={"users-dot " + status.dot} />
                       {status.label}
                     </td>
-                    <td className="subtle">{shortDate(item.createdAt)}</td>
+                    <td data-label="Added" className="subtle">
+                      {shortDate(item.createdAt)}
+                    </td>
                     <td className="users-row-actions">
                       <button
                         className="users-action"
@@ -582,7 +586,9 @@ function AdminUsers({ currentUserId }: AdminUsersProps) {
                       )}
                       <button
                         className="users-action"
-                        onClick={() => setConfirm({ kind: "reset", user: item })}
+                        onClick={() =>
+                          setConfirm({ kind: "reset", user: item })
+                        }
                       >
                         Reset password
                       </button>

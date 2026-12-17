@@ -1,0 +1,1191 @@
+/* Shared layout. Keep the same pages, data and controls at every width. */
+.sidebar {
+  display: flex;
+  flex-direction: column;
+}
+.site-menu {
+  display: flex;
+  flex-direction: column;
+  flex: 1 0 auto;
+}
+.side-footer {
+  position: static;
+  margin-top: auto;
+}
+.side-user {
+  max-width: calc(100% - 54px);
+  overflow-wrap: anywhere;
+}
+.side-extra-item {
+  width: 100%;
+  text-align: left;
+  border: none;
+  background: transparent;
+}
+.menu-toggle,
+.menu-dismiss {
+  display: none;
+}
+
+/* Scrollable tables and dialogs */
+.table-wrap {
+  overflow-x: auto;
+}
+.modal,
+.users-modal {
+  top: 50%;
+  transform: translate(-50%, -50%);
+  margin: 0;
+  max-width: calc(100% - 24px);
+  max-height: calc(100dvh - 32px);
+  overflow-y: auto;
+}
+.drawer,
+.room-foot,
+.details-foot {
+  max-width: 100%;
+}
+.edit-shade {
+  grid-template-columns: minmax(0, 1fr);
+}
+.edit-panel {
+  max-height: calc(100dvh - 32px);
+}
+.modal,
+.drawer,
+.edit-panel,
+.msg-error,
+.toast,
+.card,
+.group-note {
+  overflow-wrap: anywhere;
+}
+.modal-title {
+  padding-right: 32px;
+}
+.input,
+.login-card,
+.settings-narrow,
+.settings-drop {
+  min-width: 0;
+  max-width: 100%;
+}
+
+/* Account settings */
+.settings-content {
+  width: calc(100% - 248px);
+}
+.settings-drop {
+  width: calc(100% - 100px);
+}
+.settings-rule {
+  vertical-align: top;
+}
+.room-mode-text {
+  width: calc(100% - 52px);
+}
+
+/* Terms and programs */
+.terms-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.terms-row .terms-name {
+  margin-left: 0;
+  width: auto;
+}
+.terms-row .terms-count,
+.terms-row .terms-status {
+  position: static;
+}
+.term-offerings {
+  width: 100%;
+}
+.offering-line {
+  flex-wrap: wrap;
+}
+.programs-head {
+  padding-right: 180px;
+}
+.users-import-head {
+  padding-right: 180px;
+}
+.programs-foot,
+.home-action-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.programs-state,
+.home-action-cta {
+  position: static;
+  margin-left: auto;
+}
+.programs-stat {
+  margin-right: 0;
+}
+.enroll-summary-value,
+.topbar-current,
+.groups-item-top b,
+.programs-name,
+.settings-card-desc,
+.hub-title,
+.enroll-card-line {
+  overflow-wrap: anywhere;
+}
+
+/* Student enrollment and group forms */
+.enroll-group-form {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.enroll-group-form .enroll-summary-title {
+  width: 100%;
+  margin-bottom: 0;
+}
+.enroll-group-form .input {
+  flex: 1 1 128px;
+  margin: 0;
+}
+.enroll-group-form button {
+  flex: 1 1 120px;
+}
+.enroll-student {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.enroll-student-name {
+  flex: 1 1 120px;
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+.enroll-student-id {
+  position: static;
+  margin-left: auto;
+}
+.enroll-students-bar {
+  display: flex;
+  align-items: center;
+}
+.enroll-students-input {
+  min-width: 0;
+  flex: 1;
+}
+.enroll-select-all {
+  position: static;
+  flex-shrink: 0;
+}
+.enroll-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+}
+.enroll-status-text,
+.enroll-status-actions button {
+  margin: 0;
+}
+.enroll-status-actions {
+  margin-left: auto;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.enroll-card-top,
+.enroll-card-seats {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.enroll-card-top b {
+  margin-right: auto;
+}
+.enroll-search-input {
+  text-align: left;
+}
+.enroll-card-credits,
+.enroll-chip,
+.enroll-arrow {
+  position: static;
+}
+.enroll-arrow {
+  margin-left: auto;
+}
+.groups-item-top {
+  padding-right: 30px;
+}
+
+/* Doctor and student course pages */
+.dmanage-action {
+  display: inline-flex;
+  align-items: center;
+  gap: 14px;
+}
+.dmanage-action-text {
+  margin-left: 0;
+}
+.dmanage-action-icon {
+  flex-shrink: 0;
+}
+.dmanage-stat {
+  width: 49%;
+}
+.dmanage-tabs,
+.tabs {
+  display: flex;
+  gap: 16px;
+  flex-wrap: wrap;
+}
+.tab {
+  margin-right: 0;
+}
+.shome-item-foot {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.shome-item-time {
+  position: static;
+  margin-left: auto;
+}
+.sched {
+  overscroll-behavior-x: contain;
+}
+.sched-time-col {
+  position: sticky;
+  left: 0;
+  background: white;
+  z-index: 1;
+  width: 70px;
+}
+
+/* Narrow desktops and tablets */
+@media (max-width: 1240px) {
+  .page,
+  .settings,
+  .dhome,
+  .dcourses,
+  .shome,
+  .scourses,
+  .enroll-body {
+    padding: 28px 24px 48px;
+  }
+  .topbar {
+    padding: 0 24px;
+  }
+  .topbar-search {
+    right: 24px;
+  }
+  .shome-main,
+  .shome-rail,
+  .enroll-main,
+  .enroll-summary {
+    display: block;
+    width: 100%;
+    margin-left: 0;
+  }
+  .shome-rail,
+  .enroll-summary {
+    margin-top: 28px;
+  }
+  .settings-nav,
+  .settings-content {
+    width: 100%;
+    margin-left: 0;
+  }
+  .settings-nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin-bottom: 16px;
+  }
+  .settings-body {
+    margin-top: 20px;
+  }
+  .programs-grid,
+  .enroll-grid {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 16px;
+  }
+  .programs-card,
+  .enroll-card {
+    width: 100%;
+    margin: 0;
+  }
+  .programs-empty,
+  .enroll-grid .empty {
+    grid-column: 1/-1;
+  }
+  .dhome-next {
+    padding-right: 220px;
+  }
+  .dhome-next-btn {
+    padding: 14px 16px;
+  }
+  .dcourses-next {
+    position: static;
+    display: inline-block;
+    margin-top: 10px;
+  }
+  .users-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .users-select {
+    margin: 0;
+    flex: 1 1 140px;
+  }
+  .users-search {
+    flex: 2 1 270px;
+  }
+}
+
+/* Menu for tablets and phones */
+@media (max-width: 1024px) {
+  html {
+    scroll-padding-top: 68px;
+  }
+  .sidebar {
+    position: sticky;
+    top: 0;
+    z-index: 25;
+    width: 100%;
+    height: 60px;
+    padding: 8px 20px;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    overflow: visible;
+    border: 0;
+    border-bottom: 1px solid #e9e9e7;
+  }
+  .sidebar .side-logo,
+  .sidebar.student .side-logo,
+  .sidebar.doctor .side-logo {
+    display: flex;
+    align-items: center;
+    padding: 0;
+    margin: 0;
+  }
+  .sidebar .side-badge {
+    position: static;
+    margin-left: 10px;
+  }
+  .menu-toggle {
+    display: inline-flex;
+    align-items: center;
+    gap: 7px;
+    min-height: 42px;
+    padding: 0 12px;
+    border-radius: 9px;
+    border: 1px solid #e4e1eb;
+    color: #37352f;
+    background: white;
+    font-size: 14px;
+  }
+  .menu-toggle[aria-expanded="true"] {
+    background: #f4f0ff;
+    color: #6941c6;
+  }
+  .menu-dismiss {
+    display: block;
+    position: fixed;
+    inset: 60px 0 0;
+    border: none;
+    padding: 0;
+    background: rgba(35, 30, 50, 0.16);
+  }
+  .site-menu {
+    display: none;
+    position: absolute;
+    top: 100%;
+    right: 0;
+    width: min(360px, 100%);
+    background: #fff;
+    max-height: calc(100vh - 60px);
+    max-height: calc(100dvh - 60px);
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    padding: 12px 16px 18px;
+    border: 1px solid #efefed;
+    border-radius: 0 0 12px 12px;
+    box-shadow: 0 12px 22px #2823411c;
+  }
+  .site-menu.open {
+    display: block;
+  }
+  .side-section,
+  .side-extra-label,
+  .side-footer {
+    margin-top: 12px;
+  }
+  .side-item,
+  .side-extra-item,
+  .side-logout,
+  .settings-link,
+  .tab,
+  .btn-primary,
+  .btn-ghost {
+    min-height: 42px;
+  }
+  .side-item,
+  .side-extra-item,
+  .side-logout {
+    padding: 12px;
+  }
+  .main {
+    margin-left: 0;
+    min-height: calc(100vh - 60px);
+  }
+  .topbar {
+    height: 58px;
+  }
+  .topbar-path {
+    line-height: 57px;
+  }
+  .topbar-search {
+    display: flex;
+    align-items: center;
+    height: 42px;
+  }
+  .topbar-input {
+    flex: 1;
+    min-width: 0;
+  }
+  .topbar-results {
+    max-height: min(320px, 45vh);
+  }
+  .users-action {
+    min-height: 40px;
+  }
+  .btn-small {
+    min-height: 38px;
+  }
+  .checkbox {
+    width: 19px;
+    height: 19px;
+  }
+  .users-import-head {
+    padding-right: 24px;
+    display: flex;
+    gap: 14px;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .users-template {
+    position: static;
+  }
+  .users-alert-text {
+    margin: 0;
+  }
+  .users-replace {
+    position: static;
+    display: block;
+    margin-top: 10px;
+    min-height: 32px;
+  }
+  .edit-actions,
+  .modal-foot,
+  .room-foot,
+  .terms-form-foot {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+  .modal-foot button,
+  .room-foot button,
+  .terms-form-foot button {
+    margin: 0;
+  }
+  .terms-new-code,
+  .terms-new-title,
+  .terms-new-hours {
+    margin-bottom: 8px;
+  }
+  .terms-catalog-input {
+    width: calc(100% - 32px);
+  }
+  .catalog-entry .terms-course {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+  .groups-create-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 8px;
+  }
+  .groups-create-actions button {
+    margin: 0;
+  }
+  .group-reason {
+    max-width: none;
+  }
+  .enroll-top {
+    padding: 12px 24px;
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+    height: auto;
+  }
+  .enroll-tabs,
+  .enroll-credits {
+    position: static;
+  }
+  .enroll-tab,
+  .shome-filter-btn {
+    min-height: 38px;
+  }
+  .enroll-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+  }
+  .enroll-search {
+    flex: 1 1 245px;
+  }
+  .enroll-search-input {
+    width: calc(100% - 32px);
+  }
+  .enroll-select {
+    max-width: 100%;
+    margin-left: 0;
+  }
+  .enroll-filters .enroll-select {
+    min-height: 42px;
+    flex: 1 1 120px;
+  }
+}
+
+/* Use the existing cells as labelled rows. Keep the headings for screen readers. */
+@media (max-width: 1240px) {
+  .table-wrap:has(.responsive-table) {
+    border: 0;
+    border-radius: 0;
+  }
+  .responsive-table,
+  .responsive-table tbody {
+    display: block;
+  }
+  .responsive-table thead {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
+  .responsive-table tbody {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 14px;
+  }
+  .drawer .responsive-table tbody {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .responsive-table tr {
+    display: flex;
+    flex-direction: column;
+    border: 1px solid #e8e7ed;
+    border-radius: 12px;
+    padding: 14px 16px;
+    min-width: 0;
+  }
+  .responsive-table tr:has(td[colspan]) {
+    grid-column: 1/-1;
+  }
+  .responsive-table.table td,
+  .users-table .table td:nth-child(n + 2) {
+    display: block;
+    padding: 5px 0;
+    border: 0;
+    text-align: left;
+    overflow-wrap: anywhere;
+    white-space: normal;
+    line-height: 1.5;
+  }
+  .responsive-table.table td:first-child:not([data-label]) {
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 6px;
+  }
+  .responsive-table.table td[data-label] {
+    padding-left: 102px;
+    position: relative;
+    min-height: 30px;
+  }
+  .responsive-table td[data-label]::before {
+    content: attr(data-label);
+    position: absolute;
+    top: 6px;
+    left: 0;
+    width: 98px;
+    font-size: 12px;
+    font-weight: 500;
+    color: #696575;
+  }
+  .responsive-table.table td:last-child:not([data-label]):not([colspan]) {
+    display: flex;
+    gap: 4px 14px;
+    align-items: center;
+    flex-wrap: wrap;
+    margin-top: auto;
+    padding: 10px 0 0;
+    border-top: 1px solid #efefed;
+  }
+  .responsive-table .users-action {
+    margin: 0;
+    min-height: 36px;
+    font-size: 13px;
+  }
+  .responsive-table .users-name-ar {
+    width: fit-content;
+    font-size: 13px;
+    color: #726f7d;
+  }
+  .responsive-table.table td:has(.chip),
+  .responsive-table.table td:has(.enroll-inline) {
+    padding-left: 0;
+  }
+  .responsive-table td:has(.chip)::before,
+  .responsive-table td:has(.enroll-inline)::before {
+    position: static;
+    display: block;
+    margin-bottom: 6px;
+  }
+  .responsive-table .enroll-inline {
+    width: 100%;
+    margin: 0 0 8px;
+  }
+  .responsive-table .chip {
+    white-space: normal;
+    max-width: 100%;
+  }
+  .responsive-table td:first-child button {
+    display: block;
+    margin: 8px 0 0;
+  }
+}
+
+/* Phones and small tablets */
+@media (max-width: 720px) {
+  .sidebar {
+    padding: 8px 16px;
+  }
+  .topbar {
+    padding: 8px 16px;
+  }
+  .topbar-path {
+    display: none;
+  }
+  .topbar-search {
+    position: relative;
+    width: 100%;
+    right: auto;
+    top: auto;
+  }
+  .page,
+  .settings,
+  .dhome,
+  .dcourses,
+  .shome,
+  .scourses,
+  .enroll-body {
+    padding: 22px 16px 42px;
+  }
+  .page-title,
+  .programs-title,
+  .home-title,
+  .dhome-title,
+  .dcourses-title,
+  .scourses-title,
+  .shome-title,
+  .hub-title {
+    font-size: 26px;
+    line-height: 1.22;
+    overflow-wrap: anywhere;
+  }
+  .page-head-text {
+    width: 100%;
+  }
+  .page-head-right,
+  .programs-add,
+  .programs-total,
+  .rooms-filter,
+  .ctab-sort,
+  .ctab-head-btn,
+  .dhome-next-btn,
+  .hub-task-right {
+    display: block;
+    position: static;
+    margin-top: 12px;
+  }
+  .page-head-right button,
+  .programs-add,
+  .ctab-head-btn,
+  .dhome-next-btn {
+    width: 100%;
+  }
+  .programs-head,
+  .ctab-head {
+    padding: 0;
+  }
+  .programs-filters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+  .programs-filter {
+    padding: 8px;
+    margin: 0;
+  }
+  .rooms-section-head,
+  .ctab-bar {
+    height: auto;
+  }
+  .rooms-filter,
+  .ctab-search {
+    display: flex;
+    width: 100%;
+    align-items: center;
+    min-height: 42px;
+  }
+  .rooms-filter-input,
+  .ctab-search-input {
+    flex: 1;
+    min-width: 0;
+  }
+
+  /* Class lists and groups */
+  .ctab-sort {
+    display: flex;
+    width: fit-content;
+    flex-wrap: wrap;
+  }
+  .ctab-sort-btn {
+    min-height: 34px;
+  }
+  .dhome-next {
+    padding: 18px;
+  }
+  .dhome-courses-head {
+    margin-top: 32px;
+  }
+  .dhome-courses-count {
+    display: block;
+    position: static;
+    margin-top: 6px;
+  }
+  .users-import-body .es-upload-tabs,
+  .enroll-main .es-upload-tabs {
+    align-items: stretch;
+  }
+  .es-upload-tabs button {
+    min-height: 44px;
+    padding: 10px 6px;
+  }
+  .enroll-search {
+    display: flex;
+    align-items: center;
+  }
+  .enroll-search-input {
+    flex: 1;
+    min-width: 0;
+  }
+  .dhome-next-title {
+    overflow-wrap: anywhere;
+  }
+  .dmanage-action {
+    width: 100%;
+    margin-right: 0;
+    padding-left: 14px;
+    gap: 10px;
+  }
+  .dmanage-stat,
+  .dcourses-stat {
+    padding: 12px;
+  }
+  .home-actions,
+  .programs-grid,
+  .dhome-courses,
+  .dcourses-list,
+  .shome-course-grid,
+  .scourses-grid,
+  .enroll-grid,
+  .responsive-table tbody {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+  .home-action,
+  .dhome-course,
+  .dcourses-card,
+  .shome-course,
+  .scourses-card {
+    width: 100%;
+    margin: 0;
+  }
+  .home-action,
+  .shome-course,
+  .scourses-card,
+  .dhome-course,
+  .programs-card {
+    padding: 18px;
+  }
+  .home-action-title,
+  .home-action-foot {
+    margin-top: 16px;
+  }
+  .dhome-stats,
+  .shome-perf {
+    display: flex;
+    flex-wrap: wrap;
+  }
+  .shome-perf-item,
+  .dhome-stat {
+    flex: 1 1 100px;
+    padding: 14px 10px;
+    min-width: 0;
+    overflow-wrap: anywhere;
+  }
+  .dhome-stat-value,
+  .shome-perf-value {
+    font-size: 23px;
+  }
+  .shome-rail {
+    margin-top: 24px;
+  }
+  .hub-meta span {
+    display: block;
+    margin: 8px 0;
+  }
+  .hub-task-right {
+    margin: 8px 0 0 48px;
+  }
+
+  /* Login and overlay forms */
+  .login-header {
+    padding: 18px;
+  }
+  .login-main {
+    padding: 26px 14px;
+  }
+  .login-card {
+    padding: 22px 18px;
+  }
+  .login-forgot {
+    min-height: 26px;
+    top: -4px;
+  }
+  .login-btn {
+    min-height: 44px;
+  }
+  .login-title {
+    font-size: 24px;
+  }
+  .coming-soon {
+    padding: 80px 16px;
+  }
+  .modal-head {
+    padding: 20px 16px 0;
+  }
+  .modal-close {
+    top: 12px;
+    right: 10px;
+  }
+  .modal-body,
+  .modal-foot,
+  .edit-panel,
+  .drawer,
+  .users-import-body,
+  .users-import-head,
+  .settings-card-head,
+  .settings-card-body,
+  .settings-card-foot,
+  .terms-form-body,
+  .terms-form-head,
+  .terms-form-foot,
+  .room-head,
+  .room-body,
+  .room-foot,
+  .details-top,
+  .details-body,
+  .details-foot {
+    padding: 16px;
+  }
+  .drawer.room-drawer,
+  .drawer.details {
+    padding: 0;
+  }
+  .drawer .room-foot,
+  .drawer .details-foot {
+    position: sticky;
+    bottom: 0;
+    width: 100%;
+    background: #fff;
+    padding-bottom: max(16px, env(safe-area-inset-bottom));
+  }
+  .room-mode,
+  .room-mode.right,
+  .terms-date,
+  .terms-date.right,
+  .settings-col,
+  .settings-col.right,
+  .settings-rule,
+  .plan-half,
+  .plan-half.right,
+  .profile-half,
+  .profile-half.right {
+    display: block;
+    width: 100%;
+    margin-left: 0;
+  }
+  .room-mode.right,
+  .terms-date.right,
+  .settings-col.right,
+  .plan-half.right,
+  .profile-half.right {
+    margin-top: 12px;
+  }
+  .room-building {
+    width: 58%;
+  }
+  .room-capacity {
+    width: 38%;
+  }
+
+  /* Admin forms */
+  .terms-row {
+    padding: 12px;
+  }
+  .terms-range {
+    width: 100%;
+  }
+  .terms-new-code,
+  .terms-new-title,
+  .terms-new-hours {
+    width: 100%;
+    margin-right: 0;
+  }
+  .offering-line span:nth-child(2) {
+    flex-basis: 65%;
+  }
+  .users-import-head {
+    gap: 8px;
+  }
+  .users-template {
+    min-height: 32px;
+  }
+  .users-alert,
+  .users-ok {
+    padding: 12px;
+  }
+  .users-alert-text {
+    max-width: 100%;
+  }
+  .users-pager {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+  }
+  .users-pager-text {
+    margin: 0;
+    text-align: center;
+  }
+  .users-role-check {
+    margin: 6px 10px 6px 0;
+  }
+  .users-actions,
+  .details-done-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    justify-content: flex-end;
+  }
+  .users-actions button {
+    margin-left: 0;
+  }
+
+  /* Settings and course registration */
+  .settings-drop {
+    width: 100%;
+    margin: 12px 0 0;
+  }
+  .settings-drop-text {
+    margin-left: 0;
+  }
+  .settings-row {
+    padding-right: 0;
+  }
+  .settings-row-control {
+    position: static;
+    display: block;
+    margin-top: 10px;
+  }
+  .settings-role {
+    display: inline-block;
+  }
+  .settings-meta {
+    overflow-wrap: anywhere;
+  }
+  .settings-card-foot button {
+    max-width: 100%;
+  }
+  .enroll-top {
+    padding: 12px 16px;
+  }
+  .enroll-status-actions {
+    margin-left: 0;
+  }
+  .enroll-status-text {
+    width: 100%;
+  }
+  .enroll-body .page-eyebrow select {
+    display: block;
+    width: 100%;
+    margin-top: 10px;
+  }
+  .details-cell {
+    padding: 10px;
+  }
+  .details-seats span {
+    position: static;
+    float: right;
+  }
+  .enroll-students-input {
+    width: 0;
+  }
+  .group-reason {
+    flex-basis: 100%;
+  }
+  .groups-other {
+    margin-left: auto;
+  }
+  .groups-roster .groups-row {
+    padding: 12px;
+  }
+  .groups-face.big {
+    margin-left: 0;
+  }
+  .groups-create input,
+  .groups-create select {
+    display: block;
+  }
+  .input,
+  .login-page input,
+  .main input:not([type="checkbox"]):not([type="radio"]),
+  .main select,
+  .main textarea {
+    font-size: 16px;
+  }
+  input[type="date"],
+  input[type="time"] {
+    appearance: none;
+    min-height: 44px;
+  }
+  .empty {
+    padding: 24px 12px;
+  }
+}
+@media (max-width: 600px) {
+  .home-stats,
+  .rooms-stats {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 10px;
+  }
+  .home-stat,
+  .rooms-stat {
+    width: 100%;
+    margin: 0;
+    padding: 14px 16px;
+  }
+  .home-stat-value,
+  .rooms-stat-value {
+    font-size: 24px;
+    margin-top: 6px;
+  }
+  .home-stat-legend {
+    margin-top: 6px;
+  }
+  .shome-perf,
+  .dhome-stats {
+    display: block;
+  }
+  .shome-perf-item,
+  .dhome-stat {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    border-left: 0;
+    border-bottom: 1px solid #efefed;
+    padding: 12px 0;
+    width: 100%;
+  }
+  .shome-perf-note,
+  .dhome-stat-note {
+    grid-column: 1;
+  }
+  .shome-perf-value,
+  .dhome-stat-value {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+    margin: 0 0 0 12px;
+  }
+  .users-search {
+    flex-basis: 100%;
+  }
+  .enroll-layout .tabs {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 4px;
+  }
+  .enroll-layout .tab {
+    text-align: center;
+  }
+  .users-select {
+    flex-basis: 120px;
+  }
+}
+@media (max-width: 380px) {
+  .sidebar {
+    padding: 8px 12px;
+  }
+  .menu-toggle {
+    padding: 0 8px;
+    gap: 4px;
+  }
+  .responsive-table.table td[data-label] {
+    padding-left: 0;
+  }
+  .responsive-table td[data-label]::before {
+    position: static;
+    display: block;
+    width: auto;
+  }
+  .users-pager button {
+    padding: 6px 8px;
+  }
+  .terms-catalog-list {
+    padding: 4px;
+  }
+  .catalog-entry {
+    gap: 4px;
+  }
+  .settings-link {
+    padding: 8px;
+  }
+}

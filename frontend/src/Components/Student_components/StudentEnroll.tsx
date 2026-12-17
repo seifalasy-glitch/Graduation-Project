@@ -17,9 +17,17 @@ import {
   Term,
 } from "../../backendAcademic";
 import { errorText } from "../../backendApi";
-import { dayShort, hourNumber, termLabelOf } from "../../courseHelpers";
+import {
+  overlaps,
+  scheduled,
+  groupText,
+  groupName,
+  dayShort,
+  hourNumber,
+  termLabelOf,
+} from "../../courseHelpers";
 import { User } from "../../types";
-import { hourText } from "../../format";
+import { hourText, localDate } from "../../format";
 
 // Course registration on the real backend (API contract "Registration"):
 // the student picks courses from their program plan (/me/registration/available)
@@ -32,30 +40,11 @@ type StudentEnrollProps = {
 };
 
 const times = ["Any time", "Morning", "Afternoon", "Evening"];
-const days = ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu"];
-const hours = [8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19];
-
+const days = ["Sat", "Sun", "Mon", "Tue", "Wed", "Thu", "Fri"];
 export function slotText(item: AvailableOffering) {
-  return item.schedule
-    .map(
-      (slot) =>
-        (slot.groupType === "LECTURE" ? "Lecture " : "Lab ") +
-        slot.label +
-        " " +
-        dayShort(slot.dayOfWeek) +
-        " " +
-        slot.startTime +
-        "–" +
-        slot.endTime,
-    )
-    .join(" · ");
+  return item.schedule.map(groupText).join(" / ") || "Not scheduled";
 }
-
-function period(item: AvailableOffering) {
-  if (item.schedule.length === 0) {
-    return "Any time";
-  }
-  const start = hourNumber(item.schedule[0].startTime);
+function period(start: number) {
   if (start < 12) {
     return "Morning";
   }
@@ -67,7 +56,7 @@ function period(item: AvailableOffering) {
 
 // The next term that has not started yet, or the current one.
 function registrationTerm(terms: Term[]) {
-  const today = new Date().toISOString().slice(0, 10);
+  const today = localDate();
   const coming = terms.filter((t) => t.startDate > today);
   coming.sort((a, b) => a.startDate.localeCompare(b.startDate));
   if (coming.length > 0) {
@@ -107,6 +96,7 @@ function StudentEnroll({ user }: StudentEnrollProps) {
   }, [user.id]);
 
   useEffect(() => {
+    let cancelled = false;
     async function loadRegistration() {
       if (termId === 0) {
         return;
@@ -114,11 +104,14 @@ function StudentEnroll({ user }: StudentEnrollProps) {
       setError("");
       setMessage("");
       try {
-        setCatalog(await getAvailableOfferings(termId));
+        const available = await getAvailableOfferings(termId);
         const mine = await getMyRegistration(termId);
+        if (cancelled) return;
+        setCatalog(available);
         setRegistration(mine);
         setChosen(mine.items.map((item) => item.offeringId));
       } catch (err) {
+        if (cancelled) return;
         setCatalog([]);
         setRegistration(null);
         setChosen([]);
@@ -126,14 +119,33 @@ function StudentEnroll({ user }: StudentEnrollProps) {
       }
     }
     loadRegistration();
+    return () => {
+      cancelled = true;
+    };
   }, [termId]);
 
   const editable =
-    registration === null ||
-    registration.status === "DRAFT" ||
-    registration.status === "RETURNED";
+    !saving &&
+    registration !== null &&
+    (registration.status === "DRAFT" || registration.status === "RETURNED");
 
   const held = catalog.filter((item) => chosen.includes(item.offeringId));
+  const slots = held.flatMap((item) => item.schedule.filter(scheduled));
+  function position(slot: (typeof slots)[number]) {
+    const together = slots.filter((other) => overlaps(slot, other));
+    const width = 100 / together.length;
+    return { left: width * together.indexOf(slot) + "%", width: width + "%" };
+  }
+  const firstHour = Math.floor(
+    Math.min(8, ...slots.map((slot) => hourNumber(slot.startTime))),
+  );
+  const lastHour = Math.ceil(
+    Math.max(20, ...slots.map((slot) => hourNumber(slot.endTime))),
+  );
+  const hours = Array.from(
+    { length: lastHour - firstHour },
+    (_, i) => firstHour + i,
+  );
   let credits = 0;
   held.forEach((item) => {
     credits = credits + item.course.creditHours;
@@ -146,7 +158,10 @@ function StudentEnroll({ user }: StudentEnrollProps) {
       (item.course.courseCode + item.course.title + item.doctorNames.join(" "))
         .toLowerCase()
         .includes(text) &&
-      (time === "Any time" || period(item) === time),
+      (time === "Any time" ||
+        item.schedule
+          .filter(scheduled)
+          .some((slot) => period(hourNumber(slot.startTime)) === time)),
   );
 
   function toggle(item: AvailableOffering) {
@@ -164,9 +179,10 @@ function StudentEnroll({ user }: StudentEnrollProps) {
     setMessage("");
     try {
       let saved = await saveMyRegistration(termId, chosen);
+      setRegistration(saved);
       if (submit) {
         saved = await submitMyRegistration(termId);
-        setMessage("Sent to your advisor. You'll get an email when they decide.");
+        setMessage("Sent to your advisor. Check here for updates.");
       } else {
         setMessage("Your choices were saved as a draft.");
       }
@@ -209,7 +225,14 @@ function StudentEnroll({ user }: StudentEnrollProps) {
           <select
             className="enroll-select"
             value={termId}
-            onChange={(e) => setTermId(Number(e.target.value))}
+            disabled={saving}
+            onChange={(e) => {
+              setOpen(null);
+              setChosen([]);
+              setCatalog([]);
+              setRegistration(null);
+              setTermId(Number(e.target.value));
+            }}
           >
             {terms.map((t) => (
               <option key={t.termId} value={t.termId}>
@@ -361,54 +384,72 @@ function StudentEnroll({ user }: StudentEnrollProps) {
         )}
 
         {tab === "schedule" && (
-          <div className="sched">
-            <div className="sched-head">
-              <span className="sched-time-col" />
-              {days.map((day) => (
-                <span key={day} className="sched-day-head">
-                  {day}
-                </span>
-              ))}
-            </div>
-            <div className="sched-body">
-              <div className="sched-time-col">
-                {hours.map((hour) => (
-                  <p key={hour} className="sched-hour">
-                    {hourText(hour)}
-                  </p>
+          <div>
+            <p className="muted group-note">
+              All available groups for your choices are shown. Final group
+              assignments appear in My Courses.
+            </p>
+            {held.length === 0 && (
+              <p className="empty">Choose courses in the catalog first.</p>
+            )}
+            {held.map((item) => (
+              <p key={item.offeringId} className="group-note">
+                <b>{item.course.courseCode}</b> {slotText(item)}
+              </p>
+            ))}
+            <div className="sched">
+              <div className="sched-head">
+                <span className="sched-time-col" />
+                {days.map((day) => (
+                  <span key={day} className="sched-day-head">
+                    {day}
+                  </span>
                 ))}
               </div>
-              {days.map((day) => (
-                <div key={day} className="sched-day">
+              <div className="sched-body">
+                <div className="sched-time-col">
                   {hours.map((hour) => (
-                    <p key={hour} className="sched-slot" />
+                    <p key={hour} className="sched-hour">
+                      {hourText(hour)}
+                    </p>
                   ))}
-                  {held.map((item) =>
-                    item.schedule
-                      .filter((slot) => dayShort(slot.dayOfWeek) === day)
-                      .map((slot) => (
-                        <div
-                          key={item.offeringId + slot.label}
-                          className="sched-block"
-                          style={{
-                            top: (hourNumber(slot.startTime) - 8) * 48 + 2,
-                            height:
-                              (hourNumber(slot.endTime) -
-                                hourNumber(slot.startTime)) *
-                                48 -
-                              4,
-                          }}
-                        >
-                          <b>{item.course.courseCode}</b>
-                          <span>
-                            {slot.groupType === "LECTURE" ? "Lecture " : "Lab "}
-                            {slot.label}
-                          </span>
-                        </div>
-                      )),
-                  )}
                 </div>
-              ))}
+                {days.map((day) => (
+                  <div key={day} className="sched-day">
+                    {hours.map((hour) => (
+                      <p key={hour} className="sched-slot" />
+                    ))}
+                    {held.map((item) =>
+                      item.schedule
+                        .filter(scheduled)
+                        .filter((slot) => dayShort(slot.dayOfWeek) === day)
+                        .map((slot) => (
+                          <div
+                            key={item.offeringId + slot.groupType + slot.label}
+                            title={
+                              item.course.courseCode + " " + groupText(slot)
+                            }
+                            className="sched-block"
+                            style={{
+                              ...position(slot),
+                              top:
+                                (hourNumber(slot.startTime) - firstHour) * 48 +
+                                2,
+                              height:
+                                (hourNumber(slot.endTime) -
+                                  hourNumber(slot.startTime)) *
+                                  48 -
+                                4,
+                            }}
+                          >
+                            <b>{item.course.courseCode}</b>
+                            <span>{groupName(slot)}</span>
+                          </div>
+                        )),
+                    )}
+                  </div>
+                ))}
+              </div>
             </div>
           </div>
         )}

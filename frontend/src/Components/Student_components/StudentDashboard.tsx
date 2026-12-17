@@ -14,7 +14,6 @@ const menuItems: MenuItem[] = [
   { id: "enroll", label: "Enroll in Courses", icon: "plus" },
   { id: "assignments", label: "Assignments", icon: "file" },
   { id: "grades", label: "My Grades", icon: "grade" },
-  { id: "support", label: "Support", icon: "help" },
   { id: "settings", label: "Settings", icon: "settings" },
 ];
 

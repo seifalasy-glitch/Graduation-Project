@@ -100,7 +100,9 @@ function RegistrationRequests({ who }: RegistrationRequestsProps) {
   return (
     <div>
       <PageHead
-        eyebrow={who === "advisor" ? "Faculty · Advising" : "Admin · Registration"}
+        eyebrow={
+          who === "advisor" ? "Faculty · Advising" : "Admin · Registration"
+        }
         title="Registration Requests"
         desc={
           who === "advisor"
@@ -129,7 +131,7 @@ function RegistrationRequests({ who }: RegistrationRequestsProps) {
       </div>
 
       <div className="table-wrap reg-gap">
-        <table className="table">
+        <table className="table responsive-table">
           <thead>
             <tr>
               <th>Student</th>
@@ -147,18 +149,18 @@ function RegistrationRequests({ who }: RegistrationRequestsProps) {
                   <b>{request.student.fullName}</b>
                   <p className="subtle">{request.student.universityId}</p>
                 </td>
-                <td className="muted">
+                <td data-label="Courses" className="muted">
                   {request.items.map((item) => item.courseCode).join(", ")}
                 </td>
-                <td className="muted">
+                <td data-label="Credits" className="muted">
                   {request.totalCredits} / {request.maxCreditHours}
                 </td>
-                <td className="muted">
+                <td data-label="Submitted" className="muted">
                   {request.submittedAt !== null
                     ? shortDate(request.submittedAt)
                     : "—"}
                 </td>
-                <td>
+                <td data-label="Status">
                   <span className={registrationPill(request.status)}>
                     {registrationStatusNames[request.status]}
                   </span>
@@ -206,7 +208,7 @@ function RegistrationRequests({ who }: RegistrationRequestsProps) {
               </span>
 
               <div className="table-wrap reg-gap">
-                <table className="table">
+                <table className="table responsive-table">
                   <thead>
                     <tr>
                       <th>Course</th>
@@ -220,8 +222,12 @@ function RegistrationRequests({ who }: RegistrationRequestsProps) {
                         <td>
                           <b>{item.courseCode}</b> {item.courseTitle}
                         </td>
-                        <td className="muted">{item.section}</td>
-                        <td className="muted">{item.creditHours}</td>
+                        <td data-label="Section" className="muted">
+                          {item.section}
+                        </td>
+                        <td data-label="Credits" className="muted">
+                          {item.creditHours}
+                        </td>
                       </tr>
                     ))}
                   </tbody>

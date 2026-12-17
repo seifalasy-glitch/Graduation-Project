@@ -1,12 +1,10 @@
 import axios from "axios";
-import { API_URL } from "./api";
-import { Role, User, UserRole } from "./types";
+import { Role, User } from "./types";
 
-// The real Spring Boot backend (port 8080).
-// Screens whose backend part is ready use it; the parts the backend has not built yet
-// (materials, grades, tickets, AI chat, audit logs) still read the mock data on port 3001.
-// window.location.hostname lets a phone on the same Wi-Fi reach the backend on this laptop.
-export const BACKEND_URL = "http://" + window.location.hostname + ":8080/api";
+// Use the team server by default. The local demo runs on a separate port.
+export const BACKEND_URL =
+  process.env.REACT_APP_API_URL ||
+  "http://" + window.location.hostname + ":8080/api";
 
 export type ApiRole = "STUDENT" | "DOCTOR" | "ADMIN";
 export type ApiStatus = "ACTIVE" | "DISABLED";
@@ -56,7 +54,25 @@ export type BulkImportResult = {
 
 export const backend = axios.create({ baseURL: BACKEND_URL });
 
-let accessToken = "";
+const sessionKey = "edusync.token." + BACKEND_URL;
+let accessToken = sessionStorage.getItem(sessionKey) || "";
+export function hasSession() {
+  return accessToken !== "";
+}
+function saveSession(data: LoginResponse) {
+  accessToken = data.accessToken;
+  if (data.mustChangePassword || data.user.mustChangePassword)
+    sessionStorage.removeItem(sessionKey);
+  else sessionStorage.setItem(sessionKey, accessToken);
+}
+export async function restoreSession() {
+  const response = await backend.get<ApiUser>("/auth/me", { timeout: 10000 });
+  if (response.data.status !== "ACTIVE" || response.data.mustChangePassword) {
+    clearToken();
+    return null;
+  }
+  return toUser(response.data);
+}
 let onSessionEnd: () => void = () => {};
 
 export function setSessionEndHandler(handler: () => void) {
@@ -65,6 +81,7 @@ export function setSessionEndHandler(handler: () => void) {
 
 export function clearToken() {
   accessToken = "";
+  sessionStorage.removeItem(sessionKey);
 }
 
 backend.interceptors.request.use((config) => {
@@ -79,9 +96,11 @@ backend.interceptors.request.use((config) => {
 backend.interceptors.response.use(
   (response) => response,
   (error) => {
-    const hadToken = accessToken !== "";
+    const hadToken =
+      accessToken !== "" &&
+      error.config?.headers?.Authorization === "Bearer " + accessToken;
     if (hadToken && error.response && error.response.status === 401) {
-      accessToken = "";
+      clearToken();
       onSessionEnd();
     }
     return Promise.reject(error);
@@ -106,7 +125,7 @@ const friendlyMessages: Record<string, string> = {
 export function errorText(err: unknown) {
   if (axios.isAxiosError(err)) {
     if (!err.response) {
-      return "Can't reach the backend. Is it running on port 8080?";
+      return "Can't reach the backend. Check that the server is running.";
     }
     const data = err.response.data as { code?: string; message?: string };
     if (data && data.code && friendlyMessages[data.code]) {
@@ -149,45 +168,19 @@ const departments: Record<Role, string> = {
 };
 
 // Shapes a backend user like the User type the screens already use.
-// `id` is the mock-data user the dashboards read from, `backend_id` is the real one.
-export function toUser(apiUser: ApiUser, mockId: number | null): User {
+export function toUser(apiUser: ApiUser): User {
   const role = mainRole(apiUser.roles);
   return {
-    id: mockId !== null ? mockId : apiUser.userId,
-    backend_id: apiUser.userId,
+    id: apiUser.userId,
     university_id: apiUser.universityId,
     email: apiUser.email,
     created_at: apiUser.createdAt,
     role: role,
     name: apiUser.fullName,
-    password: "",
     must_change_password: apiUser.mustChangePassword,
     department: departments[role],
     active: apiUser.status === "ACTIVE",
   };
-}
-
-// The doctor and student dashboards still run on the mock data, so the real
-// account is linked to a mock user: same email if it exists, otherwise the
-// first mock user with the same role. If json-server is off, nothing is linked.
-async function findMockId(email: string, role: Role) {
-  try {
-    const byEmail = await axios.get<{ id: number }[]>(`${API_URL}/users`, {
-      params: { email: email },
-    });
-    if (byEmail.data.length > 0) {
-      return byEmail.data[0].id;
-    }
-    const byRole = await axios.get<UserRole[]>(`${API_URL}/user_roles`, {
-      params: { role: role },
-    });
-    if (byRole.data.length > 0) {
-      return byRole.data[0].user_id;
-    }
-  } catch (err) {
-    return null;
-  }
-  return null;
 }
 
 export async function login(email: string, password: string) {
@@ -195,10 +188,8 @@ export async function login(email: string, password: string) {
     email: email.trim().toLowerCase(),
     password: password,
   });
-  accessToken = response.data.accessToken;
-  const apiUser = response.data.user;
-  const mockId = await findMockId(apiUser.email, mainRole(apiUser.roles));
-  return toUser(apiUser, mockId);
+  saveSession(response.data);
+  return toUser(response.data.user);
 }
 
 // Used for the first-login screen and for Settings > Security.
@@ -206,14 +197,13 @@ export async function login(email: string, password: string) {
 export async function changePassword(
   currentPassword: string,
   newPassword: string,
-  mockId: number | null,
 ) {
   const response = await backend.post<LoginResponse>("/auth/change-password", {
     currentPassword: currentPassword,
     newPassword: newPassword,
   });
-  accessToken = response.data.accessToken;
-  return toUser(response.data.user, mockId);
+  saveSession(response.data);
+  return toUser(response.data.user);
 }
 
 export async function forgotPassword(email: string) {

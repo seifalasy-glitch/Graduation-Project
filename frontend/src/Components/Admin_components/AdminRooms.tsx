@@ -1,18 +1,26 @@
+import { useLocation } from "react-router-dom";
 import { useEffect, useState } from "react";
 import "./AdminRooms.css";
 import PageHead from "../Shared_components/PageHead";
 import Icon from "../Shared_components/Icon";
 import RoomForm, { RoomInput } from "./RoomForm";
-import { addRoom, getRooms, Room } from "../../backendAcademic";
+import { addRoom, updateRoom, getRooms, Room } from "../../backendAcademic";
 import { errorText } from "../../backendApi";
 
-// Real backend: GET/POST /rooms.
+// Real backend: GET/POST/PATCH /rooms.
 
 function AdminRooms() {
   const [rooms, setRooms] = useState<Room[]>([]);
+  const [editing, setEditing] = useState<Room | null>(null);
   const [showForm, setShowForm] = useState(false);
   const [banner, setBanner] = useState("");
-  const [search, setSearch] = useState("");
+  const location = useLocation();
+  const [search, setSearch] = useState<string>(location.state?.filter || "");
+  useEffect(() => {
+    if (location.state?.filter) {
+      setSearch(location.state.filter);
+    }
+  }, [location]);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -37,13 +45,22 @@ function AdminRooms() {
   async function handleSave(room: RoomInput) {
     setError("");
     try {
-      const saved = await addRoom(room);
-      setRooms([saved, ...rooms]);
-      setBanner(saved.name);
+      if (editing) {
+        const saved = await updateRoom(editing.roomId, room);
+        setRooms(
+          rooms.map((item) => (item.roomId === saved.roomId ? saved : item)),
+        );
+        setBanner(saved.name + " updated");
+      } else {
+        const saved = await addRoom(room);
+        setRooms([saved, ...rooms]);
+        setBanner(saved.name + " added");
+      }
+      setShowForm(false);
+      setEditing(null);
     } catch (err) {
       setError(errorText(err));
     }
-    setShowForm(false);
   }
 
   function networkText(room: Room) {
@@ -55,7 +72,8 @@ function AdminRooms() {
 
   const text = search.toLowerCase();
   const visible = rooms.filter((room) =>
-    (room.name + room.building + networkText(room))
+    [room.roomCode, room.name, room.building, networkText(room)]
+      .join(" ")
       .toLowerCase()
       .includes(text),
   );
@@ -74,21 +92,27 @@ function AdminRooms() {
       <PageHead
         eyebrow="Admin · Infrastructure"
         title="Rooms Setup"
-        desc="Rooms and the network profile used to verify in-class QR attendance."
+        desc="Lecture halls and labs, with their capacity and network profile."
       >
-        <button className="btn-primary" onClick={() => setShowForm(true)}>
+        <button
+          className="btn-primary"
+          onClick={() => {
+            setError("");
+            setEditing(null);
+            setShowForm(true);
+          }}
+        >
           + Add New Room Profile
         </button>
       </PageHead>
 
-      {error !== "" && <p className="msg-error">{error}</p>}
+      {!showForm && error !== "" && <p className="msg-error">{error}</p>}
 
       {banner !== "" && (
         <div className="rooms-banner">
           <span className="rooms-banner-check">✓</span>
           <span className="rooms-banner-text">
-            <b>{banner}</b> — Room is Active & Ready for Doctors' Attendance
-            Sessions
+            <b>{banner}</b>
           </span>
           <button className="toast-close" onClick={() => setBanner("")}>
             <Icon name="x" />
@@ -119,7 +143,7 @@ function AdminRooms() {
           </label>
         </div>
         <div className="table-wrap rooms-table">
-          <table className="table">
+          <table className="table responsive-table">
             <thead>
               <tr>
                 <th>Room</th>
@@ -128,6 +152,7 @@ function AdminRooms() {
                 <th>Network mode</th>
                 <th>Network</th>
                 <th>Code</th>
+                <th>Actions</th>
               </tr>
             </thead>
             <tbody>
@@ -137,9 +162,13 @@ function AdminRooms() {
                   className={banner === room.name ? "rooms-new" : ""}
                 >
                   <td className="rooms-strong">{room.name}</td>
-                  <td className="muted">{room.building}</td>
-                  <td className="muted">{room.capacity}</td>
-                  <td>
+                  <td data-label="Building" className="muted">
+                    {room.building}
+                  </td>
+                  <td data-label="Capacity" className="muted">
+                    {room.capacity}
+                  </td>
+                  <td data-label="Network mode">
                     <span
                       className={
                         room.networkMode === "LOCAL_ROUTER"
@@ -152,18 +181,32 @@ function AdminRooms() {
                         : "Campus Wi-Fi"}
                     </span>
                   </td>
-                  <td className="rooms-network">
+                  <td data-label="Network" className="rooms-network">
                     {networkText(room)}
                     {room.routerMac !== null && room.routerMac !== "" && (
                       <span className="rooms-mac">{room.routerMac}</span>
                     )}
                   </td>
-                  <td className="muted">{room.roomCode}</td>
+                  <td data-label="Code" className="muted">
+                    {room.roomCode}
+                  </td>
+                  <td>
+                    <button
+                      className="btn-ghost btn-small"
+                      onClick={() => {
+                        setError("");
+                        setEditing(room);
+                        setShowForm(true);
+                      }}
+                    >
+                      Edit
+                    </button>
+                  </td>
                 </tr>
               ))}
               {visible.length === 0 && (
                 <tr>
-                  <td colSpan={6} className="empty">
+                  <td colSpan={7} className="empty">
                     No rooms match "{search}".
                   </td>
                 </tr>
@@ -175,8 +218,15 @@ function AdminRooms() {
 
       {showForm && (
         <RoomForm
-          existing={rooms.map((room) => room.name.toLowerCase())}
-          onClose={() => setShowForm(false)}
+          room={editing}
+          error={error}
+          existing={rooms
+            .filter((r) => r.roomId !== editing?.roomId)
+            .map((room) => room.name.toLowerCase())}
+          onClose={() => {
+            setShowForm(false);
+            setError("");
+          }}
           onSave={handleSave}
         />
       )}

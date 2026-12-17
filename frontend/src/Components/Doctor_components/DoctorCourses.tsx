@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate, useParams } from "react-router-dom";
+import { useLocation, useNavigate, useParams } from "react-router-dom";
 import "./DoctorCourses.css";
 import Icon from "../Shared_components/Icon";
 import CourseManage from "./CourseManage";
@@ -8,10 +8,10 @@ import { errorText } from "../../backendApi";
 import {
   BackendCourse,
   groupText,
+  nextClass,
   teachingToCourses,
 } from "../../courseHelpers";
 import { User } from "../../types";
-import { nextClass } from "../../format";
 
 // Real backend: GET /me/teaching-groups, grouped by course.
 
@@ -23,12 +23,14 @@ type DoctorCoursesProps = {
 export const courseColors = ["#7f56d9", "#2e90fa", "#12b76a", "#f79009"];
 
 function DoctorCourses({ user, onNavigate }: DoctorCoursesProps) {
+  const location = useLocation();
   const { offeringId } = useParams();
   const navigate = useNavigate();
   let openId = 0;
   if (offeringId !== undefined) {
     openId = Number(offeringId);
   }
+  const [reload, setReload] = useState(0);
   const [courses, setCourses] = useState<BackendCourse[]>([]);
   const [error, setError] = useState("");
 
@@ -41,14 +43,7 @@ function DoctorCourses({ user, onNavigate }: DoctorCoursesProps) {
       }
     }
     loadData();
-  }, [user.id]);
-
-  function attendanceText(info: BackendCourse) {
-    if (info.attendancePercent === null) {
-      return "—";
-    }
-    return Math.round(Number(info.attendancePercent)) + "%";
-  }
+  }, [user.id, reload]);
 
   let termLine = "";
   if (courses.length > 0) {
@@ -59,6 +54,8 @@ function DoctorCourses({ user, onNavigate }: DoctorCoursesProps) {
   if (opened !== undefined) {
     return (
       <CourseManage
+        key={opened.offering.id + "-" + location.key}
+        onRefresh={() => setReload(reload + 1)}
         info={opened}
         color={courseColors[courses.indexOf(opened) % 4]}
         onBack={() => navigate("/doctor/courses")}
@@ -99,9 +96,7 @@ function DoctorCourses({ user, onNavigate }: DoctorCoursesProps) {
                 <p className="dcourses-meta">
                   {info.groups.map((g) => groupText(g)).join("  ·  ")}
                 </p>
-                <span className="dcourses-next">
-                  {nextClass(info.offering.days, info.offering.start_hour)}
-                </span>
+                <span className="dcourses-next">{nextClass(info.groups)}</span>
               </div>
               <div className="dcourses-stats">
                 <div className="dcourses-stat">
@@ -118,10 +113,8 @@ function DoctorCourses({ user, onNavigate }: DoctorCoursesProps) {
                   </p>
                 </div>
                 <div className="dcourses-stat">
-                  <p className="dcourses-stat-label">Avg. attendance</p>
-                  <p className="dcourses-stat-value">
-                    {attendanceText(info)}
-                  </p>
+                  <p className="dcourses-stat-label">Groups you teach</p>
+                  <p className="dcourses-stat-value">{info.groups.length}</p>
                 </div>
               </div>
               <button

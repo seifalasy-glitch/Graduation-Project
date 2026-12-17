@@ -1,3 +1,5 @@
+import { useLocation } from "react-router-dom";
+import { matchesStudent } from "../../format";
 import { useState } from "react";
 import "./CourseTabs.css";
 import Icon from "../Shared_components/Icon";
@@ -8,26 +10,25 @@ type CourseRosterProps = {
 };
 
 function CourseRoster({ rows }: CourseRosterProps) {
-  const [search, setSearch] = useState("");
+  const location = useLocation();
+  const [search, setSearch] = useState<string>(location.state?.filter || "");
   const [sort, setSort] = useState("name");
 
-  // A student with no finished session yet counts as 100% for sorting.
-  function percentOf(row: RosterRow) {
-    return row.percent !== null ? row.percent : 100;
-  }
-
-  const text = search.toLowerCase();
   const shown = rows.filter((row) =>
-    (row.enrollment.student.fullName + row.enrollment.student.universityId)
-      .toLowerCase()
-      .includes(text),
+    matchesStudent(row.enrollment.student, search),
   );
   if (sort === "name") {
     shown.sort((a, b) =>
-      a.enrollment.student.fullName.localeCompare(b.enrollment.student.fullName),
+      a.enrollment.student.fullName.localeCompare(
+        b.enrollment.student.fullName,
+      ),
     );
   } else {
-    shown.sort((a, b) => percentOf(a) - percentOf(b));
+    shown.sort((a, b) =>
+      a.enrollment.student.universityId.localeCompare(
+        b.enrollment.student.universityId,
+      ),
+    );
   }
 
   return (
@@ -52,24 +53,20 @@ function CourseRoster({ rows }: CourseRosterProps) {
             Name
           </button>
           <button
-            className={
-              sort === "att" ? "ctab-sort-btn active" : "ctab-sort-btn"
-            }
-            onClick={() => setSort("att")}
+            className={sort === "id" ? "ctab-sort-btn active" : "ctab-sort-btn"}
+            onClick={() => setSort("id")}
           >
-            Lowest attendance
+            ID
           </button>
         </div>
       </div>
 
       <div className="table-wrap">
-        <table className="table">
+        <table className="table responsive-table">
           <thead>
             <tr>
               <th>Student</th>
               <th>ID</th>
-              <th>Sessions</th>
-              <th className="ctab-att-col">Attendance</th>
               <th>Program · Seat no.</th>
             </tr>
           </thead>
@@ -77,37 +74,24 @@ function CourseRoster({ rows }: CourseRosterProps) {
             {shown.map((row) => (
               <tr key={row.enrollment.enrollmentId}>
                 <td>
-                  <p className="ctab-strong">{row.enrollment.student.fullName}</p>
+                  <p className="ctab-strong">
+                    {row.enrollment.student.fullName}
+                  </p>
                   {row.enrollment.student.fullNameAr !== null && (
-                    <p className="ctab-small">
+                    <p
+                      className="ctab-small"
+                      title="Arabic name"
+                      dir="auto"
+                      lang="ar"
+                    >
                       {row.enrollment.student.fullNameAr}
                     </p>
                   )}
                 </td>
-                <td className="muted">{row.enrollment.student.universityId}</td>
-                <td className="muted">
-                  {row.attended}/{row.total}
+                <td data-label="ID" className="muted">
+                  {row.enrollment.student.universityId}
                 </td>
-                <td>
-                  <span className="ctab-bar-track">
-                    <span
-                      className={
-                        percentOf(row) < 75
-                          ? "ctab-bar-fill low"
-                          : "ctab-bar-fill"
-                      }
-                      style={{ width: percentOf(row) + "%" }}
-                    />
-                  </span>
-                  <span
-                    className={
-                      percentOf(row) < 75 ? "ctab-pct low" : "ctab-pct"
-                    }
-                  >
-                    {row.percent !== null ? row.percent + "%" : "—"}
-                  </span>
-                </td>
-                <td className="muted">
+                <td data-label="Program / Seat" className="muted">
                   {row.enrollment.programName} ·{" "}
                   {row.enrollment.seatNo !== null ? row.enrollment.seatNo : "—"}
                 </td>
@@ -115,7 +99,7 @@ function CourseRoster({ rows }: CourseRosterProps) {
             ))}
             {shown.length === 0 && (
               <tr>
-                <td colSpan={5} className="empty">
+                <td colSpan={3} className="empty">
                   No students match.
                 </td>
               </tr>
@@ -124,8 +108,7 @@ function CourseRoster({ rows }: CourseRosterProps) {
         </table>
       </div>
       <p className="ctab-foot">
-        Showing {shown.length} of {rows.length} · Students below 75% are flagged
-        in amber.
+        Showing {shown.length} of {rows.length}
       </p>
     </section>
   );

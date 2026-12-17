@@ -1,21 +1,22 @@
 import { useEffect, useState } from "react";
 import "./DoctorHome.css";
 import Icon from "../Shared_components/Icon";
-import { getAlerts } from "../../learningApi";
 import { getMyTeachingGroups } from "../../backendAcademic";
 import { errorText } from "../../backendApi";
 import {
   BackendCourse,
+  scheduled,
+  groupName,
+  scheduleWarnings,
   dayShort,
-  groupTypeName,
+  groupText,
   hourNumber,
   teachingToCourses,
 } from "../../courseHelpers";
-import { Alert, User } from "../../types";
-import { hourText, lastName, timeAgo } from "../../format";
+import { User } from "../../types";
+import { hourText } from "../../format";
 
-// Real backend: GET /me/teaching-groups (courses, groups, students, attendance).
-// "Faculty Smart Alerts" are still mock data (no alerts in the API contract yet).
+// Real backend: GET /me/teaching-groups (courses, groups, students).
 
 type DoctorHomeProps = {
   user: User;
@@ -26,7 +27,6 @@ const dayNames = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
 
 function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
   const [myCourses, setMyCourses] = useState<BackendCourse[]>([]);
-  const [alerts, setAlerts] = useState<Alert[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -36,35 +36,20 @@ function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
       } catch (err) {
         setError(errorText(err));
       }
-      try {
-        setAlerts(await getAlerts(user.id));
-      } catch (err) {
-        setAlerts([]);
-      }
     }
     loadData();
   }, [user.id]);
 
   let students = 0;
   let groupCount = 0;
-  let attendanceSum = 0;
-  let attendanceCount = 0;
   myCourses.forEach((info) => {
     students = students + info.enrolledCount;
     groupCount = groupCount + info.groups.length;
-    if (info.attendancePercent !== null) {
-      attendanceSum = attendanceSum + Number(info.attendancePercent);
-      attendanceCount = attendanceCount + 1;
-    }
   });
-  let attendance = "—";
-  if (attendanceCount > 0) {
-    attendance = Math.round(attendanceSum / attendanceCount) + "%";
-  }
 
   const stats = [
     {
-      label: "Total enrolled students",
+      label: "Total enrollments",
       value: String(students),
       note: "across " + myCourses.length + " courses",
     },
@@ -72,11 +57,6 @@ function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
       label: "Groups you teach",
       value: String(groupCount),
       note: "lectures and labs",
-    },
-    {
-      label: "Avg. attendance",
-      value: attendance,
-      note: "finished sessions this term",
     },
     {
       label: "Courses this term",
@@ -90,7 +70,6 @@ function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
     info: BackendCourse;
     day: string;
     hour: number;
-    groupId: number;
     kind: string;
   } | null = null;
   let bestDistance = 99999;
@@ -98,6 +77,7 @@ function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
   const nowValue = now.getDay() * 24 + now.getHours() + now.getMinutes() / 60;
   myCourses.forEach((info) => {
     info.groups.forEach((group) => {
+      if (!scheduled(group)) return;
       const day = dayShort(group.dayOfWeek);
       const hour = hourNumber(group.startTime);
       let value = dayNames.indexOf(day) * 24 + hour;
@@ -110,8 +90,7 @@ function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
           info: info,
           day: day,
           hour: hour,
-          groupId: group.groupId,
-          kind: groupTypeName(group.groupType) + " " + group.label,
+          kind: groupName(group),
         };
       }
     });
@@ -132,17 +111,20 @@ function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
     info: BackendCourse;
     day: string;
     hour: number;
-    groupId: number;
     kind: string;
   } | null;
 
+  const warning = scheduleWarnings(myCourses);
   return (
     <div className="dhome">
+      {warning && (
+        <p className="msg-error" role="alert">
+          {warning}
+        </p>
+      )}
       <main className="dhome-main">
         <p className="dhome-date">{dateLine}</p>
-        <h1 className="dhome-title">
-          Welcome, Professor {lastName(user.name)}
-        </h1>
+        <h1 className="dhome-title">Welcome, {user.name}</h1>
         {nextSession !== null && (
           <p className="dhome-intro">
             Your next class is {nextSession.info.course.course_code} (
@@ -178,13 +160,11 @@ function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
             <button
               className="dhome-next-btn"
               onClick={() =>
-                onNavigate("attendance?group=" + nextSession.groupId)
+                onNavigate("courses/" + nextSession.info.offering.id)
               }
             >
-              <Icon name="qr" size={20} />
-              <span className="dhome-next-btn-text">
-                Start Live QR Attendance
-              </span>
+              <Icon name="book" size={20} />
+              <span className="dhome-next-btn-text">Open course</span>
             </button>
           </section>
         )}
@@ -202,46 +182,16 @@ function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
               <span className="dhome-code">{info.course.course_code}</span>
               <h3 className="dhome-course-title">{info.course.title}</h3>
               <p className="dhome-course-sub">
-                {info.groups
-                  .map(
-                    (g) =>
-                      groupTypeName(g.groupType) +
-                      " " +
-                      g.label +
-                      " " +
-                      dayShort(g.dayOfWeek) +
-                      " " +
-                      g.startTime,
-                  )
-                  .join(" · ")}
+                {info.groups.map(groupText).join(" / ")}
               </p>
               <p className="dhome-course-numbers">
                 <span>
                   <b>{info.enrolledCount}</b> students
                 </span>
                 <span>
-                  <b>{info.groups.length}</b> groups
+                  <b>{info.groups.length}</b> groups you teach
                 </span>
               </p>
-              <p className="dhome-progress-label">
-                Avg. attendance
-                <span className="dhome-progress-value">
-                  {info.attendancePercent !== null
-                    ? Math.round(Number(info.attendancePercent)) + "%"
-                    : "—"}
-                </span>
-              </p>
-              <div className="dhome-progress">
-                <div
-                  className="dhome-progress-fill"
-                  style={{
-                    width:
-                      info.attendancePercent !== null
-                        ? Number(info.attendancePercent) + "%"
-                        : "0%",
-                  }}
-                />
-              </div>
               <div className="dhome-course-actions">
                 <button
                   className="dhome-course-btn"
@@ -249,59 +199,11 @@ function DoctorHome({ user, onNavigate }: DoctorHomeProps) {
                 >
                   <Icon name="book" size={14} /> Open course
                 </button>
-                <button
-                  className="dhome-course-btn"
-                  onClick={() =>
-                    onNavigate("attendance?group=" + info.groups[0].groupId)
-                  }
-                >
-                  <Icon name="qr" size={14} /> Attendance
-                </button>
               </div>
             </article>
           ))}
         </div>
       </main>
-
-      <aside className="dhome-alerts">
-        <div className="dhome-alerts-head">
-          <h2 className="dhome-alerts-title">Faculty Smart Alerts</h2>
-          <span className="dhome-alerts-new">
-            {alerts.filter((alert) => alert.unread).length} new
-          </span>
-        </div>
-        <ul className="dhome-alert-list">
-          {alerts.map((alert) => (
-            <li key={alert.id} className="dhome-alert">
-              <span className="dhome-alert-icon">
-                <Icon name={alert.icon} />
-              </span>
-              <div className="dhome-alert-body">
-                <p className="dhome-alert-title">
-                  {alert.title}
-                  {alert.unread && <span className="dhome-alert-dot" />}
-                </p>
-                <p className="dhome-alert-text">{alert.body}</p>
-                <p className="dhome-alert-foot">
-                  <button
-                    className="dhome-alert-action"
-                    onClick={() => onNavigate(alert.page)}
-                  >
-                    {alert.action} <Icon name="arrow" size={14} />
-                  </button>
-                  <span className="dhome-alert-time">
-                    {timeAgo(alert.created_at)}
-                  </span>
-                </p>
-              </div>
-            </li>
-          ))}
-        </ul>
-        <p className="dhome-alerts-note">
-          Alerts are sample data for now: the backend has no alerts endpoint
-          yet.
-        </p>
-      </aside>
     </div>
   );
 }

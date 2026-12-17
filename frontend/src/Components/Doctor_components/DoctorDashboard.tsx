@@ -7,7 +7,6 @@ import Settings from "../Shared_components/Settings";
 import ComingSoon from "../Shared_components/ComingSoon";
 import DoctorHome from "./DoctorHome";
 import DoctorCourses from "./DoctorCourses";
-import AttendanceLive from "./AttendanceLive";
 import RegistrationRequests from "../Shared_components/RegistrationRequests";
 import { getMyTeachingGroups } from "../../backendAcademic";
 import { BackendCourse, teachingToCourses } from "../../courseHelpers";
@@ -64,13 +63,9 @@ function DoctorDashboard({
   }
 
   const currentItem = menuItems.find((item) => item.id === page);
-  let currentLabel = "Live Attendance";
+  let currentLabel = "";
   if (currentItem !== undefined) {
     currentLabel = currentItem.label;
-  }
-
-  if (page === "attendance") {
-    return <AttendanceLive user={user} onExit={() => navigate("/doctor")} />;
   }
 
   return (
@@ -86,20 +81,22 @@ function DoctorDashboard({
       >
         <p className="side-extra-label">Teaching</p>
         {teachingCourses.map((item) => (
-          <p
+          <button
+            type="button"
             key={item.offering.id}
             className="side-extra-item"
             onClick={() => navigate("/doctor/courses/" + item.offering.id)}
           >
             <span className="side-extra-emoji">{item.offering.emoji}</span>
             {item.course.title}
-          </p>
+          </button>
         ))}
       </Sidebar>
 
       <div className="main">
         {page !== "settings" && (
           <TopBar
+            courses={teachingCourses}
             path={["Faculty", currentLabel]}
             searchPlaceholder="Search students, courses…"
             onRootClick={() => navigate("/doctor")}

@@ -75,9 +75,11 @@ function Login({ onLogin }: LoginProps) {
 
               {error !== "" && <p className="login-error">{error}</p>}
 
-              <label className="login-label">University Email</label>
+              <label className="login-label" htmlFor="email">University Email</label>
               <input
                 className={inputClass}
+                id="email"
+                autoComplete="username"
                 type="email"
                 value={idOrEmail}
                 placeholder="name@sci.asu.edu.eg"
@@ -85,7 +87,7 @@ function Login({ onLogin }: LoginProps) {
               />
 
               <div className="login-label-row">
-                <label className="login-label-inline">Password</label>
+                <label className="login-label-inline" htmlFor="password">Password</label>
                 <button
                   type="button"
                   className="login-forgot"
@@ -99,6 +101,8 @@ function Login({ onLogin }: LoginProps) {
               </div>
               <input
                 className={inputClass}
+                id="password"
+                autoComplete="current-password"
                 type="password"
                 value={password}
                 placeholder="••••••••"
@@ -108,12 +112,6 @@ function Login({ onLogin }: LoginProps) {
               <button className="login-btn" type="submit" disabled={loading}>
                 {loading ? "Signing in..." : "Sign In"}
               </button>
-
-              <p className="login-hint">
-                Dev accounts: admin.dev@sci.asu.edu.eg ·
-                doctor.dev@sci.asu.edu.eg · student.dev@sci.asu.edu.eg
-                (password Edu@2026x).
-              </p>
             </form>
           )}
         </div>

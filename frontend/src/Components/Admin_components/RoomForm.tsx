@@ -1,6 +1,6 @@
 import { useState } from "react";
 import Icon from "../Shared_components/Icon";
-import { NetworkMode } from "../../backendAcademic";
+import { NetworkMode, Room } from "../../backendAcademic";
 
 export type RoomInput = {
   roomCode: string;
@@ -22,9 +22,11 @@ const subnets = [
 ];
 
 type RoomFormProps = {
+  room: Room | null;
+  error: string;
   existing: string[];
   onClose: () => void;
-  onSave: (room: RoomInput) => void;
+  onSave: (room: RoomInput) => Promise<void>;
 };
 
 function isMacAddress(text: string) {
@@ -40,15 +42,17 @@ function isMacAddress(text: string) {
   );
 }
 
-function RoomForm({ existing, onClose, onSave }: RoomFormProps) {
-  const [name, setName] = useState("");
-  const [roomCode, setRoomCode] = useState("");
-  const [building, setBuilding] = useState("");
-  const [capacity, setCapacity] = useState("");
-  const [mode, setMode] = useState("router");
-  const [ssid, setSsid] = useState("");
-  const [mac, setMac] = useState("");
-  const [subnet, setSubnet] = useState("");
+function RoomForm({ room, error, existing, onClose, onSave }: RoomFormProps) {
+  const [name, setName] = useState(room?.name || "");
+  const [roomCode, setRoomCode] = useState(room?.roomCode || "");
+  const [building, setBuilding] = useState(room?.building || "");
+  const [capacity, setCapacity] = useState(room ? String(room.capacity) : "");
+  const [mode, setMode] = useState(
+    room?.networkMode === "CAMPUS_WIFI" ? "campus" : "router",
+  );
+  const [ssid, setSsid] = useState(room?.ssid || "");
+  const [mac, setMac] = useState(room?.routerMac || "");
+  const [subnet, setSubnet] = useState(room?.subnet || "");
   const [touched, setTouched] = useState(false);
   const [saving, setSaving] = useState(false);
 
@@ -60,13 +64,14 @@ function RoomForm({ existing, onClose, onSave }: RoomFormProps) {
     !duplicate &&
     roomCode.trim() !== "" &&
     building.trim() !== "" &&
+    Number.isInteger(seats) &&
     seats > 0;
   let networkOk = subnet !== "";
   if (mode === "router") {
     networkOk = ssid.trim() !== "" && isMacAddress(mac);
   }
 
-  function handleSubmit() {
+  async function handleSubmit() {
     setTouched(true);
     if (!basicOk || !networkOk) {
       return;
@@ -74,7 +79,7 @@ function RoomForm({ existing, onClose, onSave }: RoomFormProps) {
     setSaving(true);
     // The backend wants only the subnet, e.g. "10.12.3.0/24".
     const parts = subnet.split("· ");
-    onSave({
+    await onSave({
       roomCode: roomCode.trim().toUpperCase(),
       name: name.trim(),
       building: building.trim(),
@@ -84,6 +89,7 @@ function RoomForm({ existing, onClose, onSave }: RoomFormProps) {
       routerMac: mode === "router" ? mac.toUpperCase() : "",
       subnet: mode === "router" ? "" : parts[parts.length - 1],
     });
+    setSaving(false);
   }
 
   return (
@@ -92,7 +98,9 @@ function RoomForm({ existing, onClose, onSave }: RoomFormProps) {
       <div className="drawer room-drawer">
         <div className="room-head">
           <p className="room-head-small">Rooms Setup</p>
-          <h2 className="room-head-title">Add New Room Profile</h2>
+          <h2 className="room-head-title">
+            {room ? "Edit room" : "Add New Room Profile"}
+          </h2>
           <button className="modal-close" onClick={onClose}>
             <Icon name="x" />
           </button>
@@ -156,10 +164,7 @@ function RoomForm({ existing, onClose, onSave }: RoomFormProps) {
           </div>
 
           <p className="room-label room-section">Network Infrastructure Mode</p>
-          <p className="room-desc">
-            Students must be on this network for their QR scan to count as
-            present.
-          </p>
+          <p className="room-desc">The network this room is connected to.</p>
           <div className="room-modes">
             <button
               type="button"
@@ -238,6 +243,7 @@ function RoomForm({ existing, onClose, onSave }: RoomFormProps) {
                   onChange={(e) => setSubnet(e.target.value)}
                 >
                   <option value="">Choose a subnet…</option>
+                  {room?.subnet && <option>{room.subnet}</option>}
                   {subnets.map((item) => (
                     <option key={item}>{item}</option>
                   ))}
@@ -251,7 +257,12 @@ function RoomForm({ existing, onClose, onSave }: RoomFormProps) {
         </div>
 
         <div className="room-foot">
-          <button className="btn-ghost" onClick={onClose}>
+          {error && (
+            <p className="msg-error" role="alert">
+              {error}
+            </p>
+          )}
+          <button className="btn-ghost" disabled={saving} onClick={onClose}>
             Cancel
           </button>
           <button

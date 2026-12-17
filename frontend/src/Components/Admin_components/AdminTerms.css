@@ -207,3 +207,18 @@
 .terms-catalog-search .btn-small {
   margin-right: 8px;
 }
+
+.catalog-entry, .offering-line {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+.catalog-entry .terms-course { flex: 1; width: auto; margin: 2px 0; }
+.terms-row .terms-count { top: 12px; color: #6941c6; }
+.term-offerings { margin-top: 12px; }
+.offering-line { padding: 10px 0; border-top: 1px solid #efefed; }
+.offering-line span:nth-child(2) { flex: 1; }
+@media (max-width: 970px) {
+  .terms-row .terms-count, .terms-row .terms-status { position: static; }
+  .offering-line { flex-wrap: wrap; }
+}

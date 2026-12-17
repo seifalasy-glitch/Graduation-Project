@@ -1,25 +1,38 @@
+import {
+  groupError,
+  addedToday,
+  conflictSummary,
+  loadMembers,
+} from "../../groupRules";
+import { matchesStudent } from "../../format";
+import GroupEditor, { weekDays } from "../Shared_components/GroupEditor";
 import { useEffect, useState } from "react";
 import "./CourseTabs.css";
 import Icon from "../Shared_components/Icon";
 import { RosterRow } from "./CourseManage";
-import { weekDays } from "../Admin_components/OfferingGroups";
 import {
   addGroup,
   addMember,
   endMembership,
-  getMembers,
   Group,
   GroupType,
   Membership,
 } from "../../backendAcademic";
 import { errorText } from "../../backendApi";
-import { groupText, groupTypeName } from "../../courseHelpers";
+import {
+  groupName,
+  groupCode,
+  scheduleText,
+  overlaps,
+  scheduled,
+} from "../../courseHelpers";
 
 // Real backend: /offerings/{id}/groups, /groups/{id}/members,
 // /group-memberships/{id}. Group types are Lecture and Lab only.
 // Removing a student ends the membership today (it is kept in the history).
 
 type StudentGroupsProps = {
+  assigned: Group[];
   offeringId: number;
   rows: RosterRow[];
   groups: Group[];
@@ -37,12 +50,14 @@ function getInitials(name: string) {
 }
 
 function StudentGroups({
+  assigned,
   offeringId,
   rows,
   groups,
   onChanged,
 }: StudentGroupsProps) {
   const [selectedId, setSelectedId] = useState(0);
+  const [loading, setLoading] = useState(true);
   const [members, setMembers] = useState<Membership[]>([]);
   const [creating, setCreating] = useState(false);
   const [groupType, setGroupType] = useState<GroupType>("PRACTICAL");
@@ -51,24 +66,52 @@ function StudentGroups({
   const [startTime, setStartTime] = useState("10:00");
   const [endTime, setEndTime] = useState("12:00");
   const [search, setSearch] = useState("");
+  const [editing, setEditing] = useState<Group | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState("");
+  const [retry, setRetry] = useState(0);
+  const draft = {
+    groupType,
+    label: groupCode(groupType, label),
+    dayOfWeek: day,
+    startTime,
+    endTime,
+  };
+  const parallel = groups.filter((g) => overlaps(g, draft)).map(groupName);
   const [error, setError] = useState("");
 
   // The current members of every group of the course.
   useEffect(() => {
-    async function loadMembers() {
+    let cancelled = false;
+    async function load() {
+      setLoading(true);
+      setLoadError("");
       try {
-        let all: Membership[] = [];
-        for (const group of groups) {
-          all = [...all, ...(await getMembers(group.groupId))];
-        }
-        setMembers(all);
+        const all = await loadMembers(groups);
+
+        if (!cancelled) setMembers(all);
       } catch (err) {
-        setError(errorText(err));
+        if (!cancelled) setLoadError(errorText(err));
+      } finally {
+        if (!cancelled) setLoading(false);
       }
     }
-    loadMembers();
-  }, [groups]);
-
+    load();
+    return () => {
+      cancelled = true;
+    };
+  }, [groups, retry]);
+  if (loading) return <p className="empty">Loading groups...</p>;
+  if (loadError)
+    return (
+      <p className="msg-error">
+        {loadError}{" "}
+        <button className="btn-ghost" onClick={() => setRetry(retry + 1)}>
+          Retry
+        </button>
+      </p>
+    );
+  const warnings = conflictSummary(groups, members);
   let found = groups.find((g) => g.groupId === selectedId);
   if (found === undefined && groups.length > 0) {
     found = groups[0];
@@ -76,16 +119,22 @@ function StudentGroups({
   const selected = found;
 
   function membersOf(groupId: number) {
-    return members.filter((m) => m.groupId === groupId && m.endsAt === null);
+    return members.filter((m) => m.groupId === groupId);
   }
 
   async function handleCreate(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
+    const issue = groupError(draft, groups);
+    if (issue) {
+      setError(issue);
+      return;
+    }
+    setBusy(true);
     setError("");
     try {
       const saved = await addGroup(offeringId, {
         groupType: groupType,
-        label: label.trim(),
+        label: draft.label,
         dayOfWeek: day,
         startTime: startTime,
         endTime: endTime,
@@ -96,72 +145,92 @@ function StudentGroups({
       onChanged();
     } catch (err) {
       setError(errorText(err));
+    } finally {
+      setBusy(false);
     }
   }
 
-  async function toggle(row: RosterRow) {
-    if (selected === undefined) {
-      return;
-    }
-    setError("");
-    const existing = membersOf(selected.groupId).find(
+  function membershipFor(row: RosterRow, group: Group) {
+    return membersOf(group.groupId).find(
       (m) => m.enrollmentId === row.enrollment.enrollmentId,
     );
-    try {
-      if (existing !== undefined) {
-        const ended = await endMembership(existing.membershipId);
-        setMembers(
-          members.map((m) =>
-            m.membershipId === ended.membershipId ? ended : m,
-          ),
-        );
-      } else {
-        // A student is in one group of each type: moving them ends the old one.
-        let list = members;
-        const old = members.find(
-          (m) =>
-            m.endsAt === null &&
-            m.enrollmentId === row.enrollment.enrollmentId &&
-            groups.some(
-              (g) =>
-                g.groupId === m.groupId &&
-                g.groupType === selected.groupType &&
-                g.groupId !== selected.groupId,
-            ),
-        );
-        if (old !== undefined) {
-          const ended = await endMembership(old.membershipId);
-          list = list.map((m) =>
-            m.membershipId === ended.membershipId ? ended : m,
-          );
-        }
-        const saved = await addMember(
-          selected.groupId,
-          row.enrollment.enrollmentId,
-        );
-        setMembers([...list, saved]);
-      }
-    } catch (err) {
-      setError(errorText(err));
-    }
   }
-
-  // A student can be in one group of each type, show where else they are.
-  function otherGroup(row: RosterRow) {
-    if (selected === undefined) {
-      return "";
-    }
+  function assignment(row: RosterRow, target: Group) {
+    const current = membershipFor(row, target);
     const other = groups.find(
       (g) =>
-        g.groupType === selected.groupType &&
-        g.groupId !== selected.groupId &&
-        membersOf(g.groupId).some(
-          (m) => m.enrollmentId === row.enrollment.enrollmentId,
-        ),
+        g.groupId !== target.groupId &&
+        g.groupType === target.groupType &&
+        membershipFor(row, g),
     );
-    return other !== undefined ? other.label : "";
+    const previous = other && membershipFor(row, other);
+    const conflict = groups.find(
+      (g) =>
+        g.groupType !== target.groupType &&
+        overlaps(g, target) &&
+        membershipFor(row, g),
+    );
+    let reason = "";
+    if (
+      (current && addedToday(current)) ||
+      (!current && previous && addedToday(previous))
+    )
+      reason = "Added today. Can change from tomorrow.";
+    else if (!current && !scheduled(target))
+      reason = "Set a time before assigning students.";
+    else if (!current && conflict)
+      reason = "Conflicts with " + groupName(conflict);
+    return { current, other, previous, reason };
   }
-
+  async function toggle(row: RosterRow, target: Group) {
+    const { current, other, previous, reason } = assignment(row, target);
+    if (busy || reason) return;
+    const name = row.enrollment.student.fullName;
+    if (
+      current &&
+      !window.confirm("Remove " + name + " from " + groupName(target) + "?")
+    )
+      return;
+    if (
+      !current &&
+      other &&
+      !window.confirm(
+        "Move " +
+          name +
+          " from " +
+          groupName(other) +
+          " to " +
+          groupName(target) +
+          "? The old membership ends first. The new one cannot be undone today.",
+      )
+    )
+      return;
+    setBusy(true);
+    setError("");
+    let removed = false;
+    try {
+      if (current) {
+        await endMembership(current.membershipId);
+      } else {
+        if (previous) {
+          await endMembership(previous.membershipId);
+          removed = true;
+        }
+        await addMember(target.groupId, row.enrollment.enrollmentId);
+      }
+    } catch (err) {
+      setError(
+        (removed
+          ? "The previous membership ended. Check " +
+            name +
+            " in the reloaded list before retrying. "
+          : "") + errorText(err),
+      );
+    } finally {
+      setRetry((n) => n + 1);
+      setBusy(false);
+    }
+  }
   const noLecture = rows.filter(
     (row) =>
       !groups.some(
@@ -173,20 +242,17 @@ function StudentGroups({
       ),
   ).length;
 
-  const text = search.toLowerCase();
   const list = rows.filter((row) =>
-    (row.enrollment.student.fullName + " " + row.enrollment.student.universityId)
-      .toLowerCase()
-      .includes(text),
+    matchesStudent(row.enrollment.student, search),
   );
-
   return (
     <section className="ctab">
       <div className="ctab-head">
         <h2 className="ctab-title">Student Groups</h2>
         <p className="ctab-desc">
-          Split the roster into lecture and lab groups.{" "}
-          {noLecture > 0 && (
+          An admin links you to the groups you teach. You can edit groups here.
+          New memberships can be changed from tomorrow.{" "}
+          {!error && noLecture > 0 && (
             <span className="ctab-warn">
               {noLecture} students have no lecture group.
             </span>
@@ -200,7 +266,28 @@ function StudentGroups({
         </button>
       </div>
 
-      {error !== "" && <p className="msg-error">{error}</p>}
+      {editing && (
+        <GroupEditor
+          assigned={assigned}
+          groups={groups}
+          group={editing}
+          onClose={() => setEditing(null)}
+          onSaved={() => {
+            setEditing(null);
+            onChanged();
+          }}
+        />
+      )}
+      {warnings && (
+        <p role="alert" className="msg-error">
+          {warnings}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="msg-error">
+          {error}
+        </p>
+      )}
 
       <div className="groups-layout">
         <div className="groups-list">
@@ -215,16 +302,18 @@ function StudentGroups({
               onClick={() => setSelectedId(group.groupId)}
             >
               <span className="groups-item-top">
-                <b>
-                  {groupTypeName(group.groupType)} {group.label}
-                </b>
+                <b>{groupName(group)}</b>
                 <span className="groups-count">
                   {membersOf(group.groupId).length}
                 </span>
               </span>
               <span className="groups-item-bottom">
                 <span className="ctab-small">
-                  {groupText(group).split(" · ")[1]}
+                  {scheduleText(group)}
+                  <br />
+                  {assigned.some((g) => g.groupId === group.groupId)
+                    ? "You teach this group"
+                    : "Not assigned to you"}
                 </span>
                 <span className="groups-faces">
                   {membersOf(group.groupId)
@@ -251,7 +340,9 @@ function StudentGroups({
               <input
                 className="input groups-create-gap"
                 value={label}
-                placeholder="Label, e.g. B or L2"
+                required
+                aria-label="Group code"
+                placeholder="Code only, e.g. L2"
                 onChange={(e) => setLabel(e.target.value)}
               />
               <select
@@ -268,15 +359,23 @@ function StudentGroups({
               <input
                 className="input groups-create-gap"
                 type="time"
+                required
                 value={startTime}
                 onChange={(e) => setStartTime(e.target.value)}
               />
               <input
                 className="input groups-create-gap"
                 type="time"
+                required
                 value={endTime}
                 onChange={(e) => setEndTime(e.target.value)}
               />
+              {parallel.length > 0 && (
+                <p className="muted group-note">
+                  Overlaps {parallel.join(", ")}. Use separate students and
+                  doctors or choose another time.
+                </p>
+              )}
               <div className="groups-create-actions">
                 <button
                   type="button"
@@ -287,7 +386,7 @@ function StudentGroups({
                 </button>
                 <button
                   className="btn-primary btn-small"
-                  disabled={label.trim() === ""}
+                  disabled={busy || !label.trim()}
                 >
                   Create
                 </button>
@@ -298,11 +397,16 @@ function StudentGroups({
 
         {selected !== undefined && (
           <div className="card groups-assign">
+            <button
+              className="btn-ghost btn-small"
+              disabled={busy}
+              onClick={() => setEditing(selected)}
+            >
+              Edit group
+            </button>
             <div className="groups-assign-head">
               <p>
-                <b>
-                  Assign to {groupTypeName(selected.groupType)} {selected.label}
-                </b>
+                <b>Assign to {groupName(selected)}</b>
                 <span className="ctab-small groups-selected">
                   {membersOf(selected.groupId).length} selected
                 </span>
@@ -317,12 +421,11 @@ function StudentGroups({
                 />
               </label>
             </div>
+            {!list.length && <p className="empty">No matching students</p>}
             <ul className="groups-roster">
               {list.map((row) => {
-                const on = membersOf(selected.groupId).some(
-                  (m) => m.enrollmentId === row.enrollment.enrollmentId,
-                );
-                const other = otherGroup(row);
+                const { current, other, reason } = assignment(row, selected);
+                const on = !!current;
                 return (
                   <li key={row.enrollment.enrollmentId}>
                     <label className={on ? "groups-row on" : "groups-row"}>
@@ -330,7 +433,8 @@ function StudentGroups({
                         className="checkbox"
                         type="checkbox"
                         checked={on}
-                        onChange={() => toggle(row)}
+                        disabled={busy || !!reason}
+                        onChange={() => toggle(row, selected)}
                       />
                       <span className="groups-face big">
                         {getInitials(row.enrollment.student.fullName)}
@@ -341,9 +445,10 @@ function StudentGroups({
                           {row.enrollment.student.universityId}
                         </span>
                       </span>
-                      {other !== "" && (
+                      {reason && <span className="group-reason">{reason}</span>}
+                      {other && (
                         <span className="groups-other">
-                          {on ? "Also in " + other : "In " + other}
+                          In {groupName(other)}
                         </span>
                       )}
                     </label>

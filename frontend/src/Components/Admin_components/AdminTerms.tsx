@@ -1,6 +1,8 @@
+import { useLocation } from "react-router-dom";
 import { useEffect, useState } from "react";
 import "./AdminTerms.css";
 import PageHead from "../Shared_components/PageHead";
+import AcademicEditor from "./AcademicEditor";
 import Toast from "../Shared_components/Toast";
 import Icon from "../Shared_components/Icon";
 import {
@@ -26,6 +28,25 @@ import { longDate, shortDate } from "../../format";
 const termTypes: TermType[] = ["FALL", "SPRING", "SUMMER"];
 
 function AdminTerms() {
+  const [editCourse, setEditCourse] = useState<Course | null>(null);
+  const [editTerm, setEditTerm] = useState<Term | null>(null);
+  const [editOffering, setEditOffering] = useState<Offering | null>(null);
+  const [expanded, setExpanded] = useState(0);
+  const [reload, setReload] = useState(0);
+
+  function closeEditor() {
+    setEditCourse(null);
+    setEditTerm(null);
+    setEditOffering(null);
+  }
+
+  function afterEdit() {
+    closeEditor();
+    setError("");
+    setToast("Changes saved.");
+    setReload(reload + 1);
+  }
+
   const [courses, setCourses] = useState<Course[]>([]);
   const [terms, setTerms] = useState<Term[]>([]);
   const [offerings, setOfferings] = useState<Offering[]>([]);
@@ -37,7 +58,14 @@ function AdminTerms() {
   const [end, setEnd] = useState("");
   const [section, setSection] = useState("1");
   const [capacity, setCapacity] = useState("60");
-  const [search, setSearch] = useState("");
+  const location = useLocation();
+  const [search, setSearch] = useState<string>(location.state?.filter || "");
+  useEffect(() => {
+    if (location.state?.filter) {
+      setSearch(location.state.filter);
+      document.querySelector<HTMLInputElement>(".terms-catalog-input")?.focus();
+    }
+  }, [location]);
   const [picked, setPicked] = useState<number[]>([]);
   const [toast, setToast] = useState("");
   const [saving, setSaving] = useState(false);
@@ -59,7 +87,7 @@ function AdminTerms() {
       }
     }
     loadData();
-  }, []);
+  }, [reload]);
 
   // The academic year looks like 2026/2027
   const years = year.trim().split("/");
@@ -69,7 +97,13 @@ function AdminTerms() {
     Number(years[1]) === Number(years[0]) + 1;
   const badRange = start !== "" && end !== "" && end <= start;
   const ready =
-    yearOk && start !== "" && end !== "" && !badRange && section.trim() !== "";
+    yearOk &&
+    start !== "" &&
+    end !== "" &&
+    !badRange &&
+    section.trim() !== "" &&
+    (capacity === "" ||
+      (Number.isInteger(Number(capacity)) && Number(capacity) > 0));
 
   const text = search.toLowerCase();
   const visible = courses.filter((course) =>
@@ -104,6 +138,8 @@ function AdminTerms() {
   async function handleSave() {
     setSaving(true);
     setError("");
+    let created = false;
+    const added: Offering[] = [];
     try {
       const term = await addTerm({
         academicYear: year.trim(),
@@ -111,7 +147,8 @@ function AdminTerms() {
         startDate: start,
         endDate: end,
       });
-      const added: Offering[] = [];
+      created = true;
+      setTerms([...terms, term]);
       for (const courseId of picked) {
         const offering = await addOffering({
           courseId: courseId,
@@ -122,14 +159,27 @@ function AdminTerms() {
         });
         added.push(offering);
       }
-      setTerms([...terms, term]);
       setOfferings([...offerings, ...added]);
       setToast(
-        termLabelOf(term) + " saved with " + added.length + " course offerings.",
+        termLabelOf(term) +
+          " saved with " +
+          added.length +
+          " course offerings.",
       );
       reset();
     } catch (err) {
-      setError(errorText(err));
+      if (created) {
+        setOfferings([...offerings, ...added]);
+        reset();
+        setError(
+          "Term created with " +
+            added.length +
+            " of " +
+            picked.length +
+            " offerings. Check the term before retrying. " +
+            errorText(err),
+        );
+      } else setError(errorText(err));
     }
     setSaving(false);
   }
@@ -237,7 +287,9 @@ function AdminTerms() {
 
           <div className="terms-dates">
             <div className="terms-date">
-              <label className="field-label">Section for the added courses</label>
+              <label className="field-label">
+                Section for the added courses
+              </label>
               <input
                 className="input"
                 value={section}
@@ -290,19 +342,27 @@ function AdminTerms() {
               {visible.map((course) => {
                 const on = picked.includes(course.courseId);
                 return (
-                  <button
-                    key={course.courseId}
-                    className={on ? "terms-course on" : "terms-course"}
-                    onClick={() => toggle(course.courseId)}
-                  >
-                    <span className={on ? "terms-box on" : "terms-box"}>
-                      {on ? "✓" : ""}
-                    </span>
-                    <b className="terms-code">{course.courseCode}</b>
-                    <span className="muted">
-                      {course.title} · {course.creditHours} credits
-                    </span>
-                  </button>
+                  <div key={course.courseId} className="catalog-entry">
+                    <button
+                      className={on ? "terms-course on" : "terms-course"}
+                      onClick={() => toggle(course.courseId)}
+                    >
+                      <span className={on ? "terms-box on" : "terms-box"}>
+                        {on ? "✓" : ""}
+                      </span>
+                      <b className="terms-code">{course.courseCode}</b>
+                      <span className="muted">
+                        {course.title} · {course.creditHours} credits
+                      </span>
+                    </button>
+                    <button
+                      className="btn-ghost btn-small"
+                      aria-label={"Edit " + course.courseCode}
+                      onClick={() => setEditCourse(course)}
+                    >
+                      Edit
+                    </button>
+                  </div>
                 );
               })}
               {visible.length === 0 && (
@@ -387,22 +447,70 @@ function AdminTerms() {
               <span className="terms-range">
                 {shortDate(term.startDate)} – {longDate(term.endDate)}
               </span>
-              <span className="terms-count">
+              <button
+                className="btn-ghost btn-small"
+                onClick={() => setEditTerm(term)}
+              >
+                Edit term
+              </button>
+              <button
+                className="btn-ghost btn-small terms-count"
+                aria-expanded={expanded === term.termId}
+                onClick={() =>
+                  setExpanded(expanded === term.termId ? 0 : term.termId)
+                }
+              >
                 {
                   offerings.filter(
                     (offering) => offering.term.termId === term.termId,
                   ).length
                 }{" "}
-                courses
-              </span>
+                offerings {expanded === term.termId ? "−" : "+"}
+              </button>
               <span className={getStatusClass(termStatus(term))}>
                 {termStatus(term)}
               </span>
+              {expanded === term.termId && (
+                <div className="term-offerings">
+                  {offerings
+                    .filter((o) => o.term.termId === term.termId)
+                    .map((item) => (
+                      <div className="offering-line" key={item.offeringId}>
+                        <b>{item.course.courseCode}</b>
+                        <span>
+                          {item.course.title} / Section {item.section}
+                        </span>
+                        <span>
+                          {item.enrolledCount} enrolled /{" "}
+                          {item.capacity ?? "no limit"}
+                        </span>
+                        <button
+                          className="btn-ghost btn-small"
+                          onClick={() => setEditOffering(item)}
+                        >
+                          Edit offering
+                        </button>
+                      </div>
+                    ))}
+                  {!offerings.some((o) => o.term.termId === term.termId) && (
+                    <p className="empty">No offerings in this term.</p>
+                  )}
+                </div>
+              )}
             </li>
           ))}
           {terms.length === 0 && <li className="empty">No terms yet.</li>}
         </ul>
       </section>
+      {(editCourse || editTerm || editOffering) && (
+        <AcademicEditor
+          course={editCourse}
+          term={editTerm}
+          offering={editOffering}
+          onClose={closeEditor}
+          onSaved={afterEdit}
+        />
+      )}
     </div>
   );
 }

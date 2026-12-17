@@ -1,4 +1,4 @@
-import { Role, User, UserRole } from "./types";
+import { User } from "./types";
 import {
   changePassword,
   errorText,
@@ -7,22 +7,7 @@ import {
   updateAdminUser,
 } from "./backendApi";
 
-// Mock data (json-server). Every screen except Auth and Admin > Users still uses it.
-export const API_URL = "http://localhost:3001";
-
-export type UserRow = Omit<User, "role">;
-
-export function addRole(row: UserRow, roles: UserRole[]) {
-  let role: Role = "student";
-  const found = roles.find((r) => r.user_id === row.id);
-  if (found !== undefined) {
-    role = found.role;
-  }
-  const user: User = { ...row, role: role };
-  return user;
-}
-
-// Login, passwords and the logged-in user now go to the real backend (backendApi.ts).
+// Login, passwords and the logged-in user (the requests are in backendApi.ts).
 // Errors are thrown as an Error with a sentence that can be shown on screen.
 
 export async function loginRequest(email: string, password: string) {
@@ -39,7 +24,7 @@ export async function setFirstPassword(
   newPassword: string,
 ) {
   try {
-    return await changePassword(currentPassword, newPassword, user.id);
+    return await changePassword(currentPassword, newPassword);
   } catch (err) {
     throw new Error(errorText(err));
   }
@@ -51,7 +36,7 @@ export async function changePasswordRequest(
   newPassword: string,
 ) {
   try {
-    return await changePassword(oldPassword, newPassword, user.id);
+    return await changePassword(oldPassword, newPassword);
   } catch (err) {
     throw new Error(errorText(err));
   }
@@ -63,15 +48,15 @@ export async function updateUser(
   user: User,
   changes: { name: string; email: string },
 ) {
-  if (user.role !== "admin" || user.backend_id === undefined) {
+  if (user.role !== "admin") {
     throw new Error("Only the admin can change your name or email.");
   }
   try {
-    const updated = await updateAdminUser(user.backend_id, {
+    const updated = await updateAdminUser(user.id, {
       fullName: changes.name.trim(),
       email: changes.email.trim().toLowerCase(),
     });
-    return toUser(updated, user.id);
+    return toUser(updated);
   } catch (err) {
     throw new Error(errorText(err));
   }

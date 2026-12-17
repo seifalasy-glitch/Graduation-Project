@@ -10,8 +10,6 @@ import AdminEnrollments from "./AdminEnrollments";
 import AdminTerms from "./AdminTerms";
 import AdminPrograms from "./AdminPrograms";
 import AdminRooms from "./AdminRooms";
-import AdminAuditLogs from "./AdminAuditLogs";
-import AdminHelpdesk from "./AdminHelpdesk";
 import RegistrationRequests from "../Shared_components/RegistrationRequests";
 import { MenuItem, User } from "../../types";
 
@@ -23,8 +21,6 @@ const menuItems: MenuItem[] = [
   { id: "terms", label: "Academic Terms", icon: "calendar" },
   { id: "programs", label: "Academic Programs", icon: "book" },
   { id: "rooms", label: "Rooms Setup", icon: "door" },
-  { id: "audit", label: "Audit Logs", icon: "history" },
-  { id: "helpdesk", label: "Helpdesk", icon: "help" },
   { id: "settings", label: "Settings", icon: "settings" },
 ];
 
@@ -92,7 +88,7 @@ function AdminDashboard({ user, onUserChange, onLogout }: AdminDashboardProps) {
             path="users"
             element={
               <div className="page">
-                <AdminUsers currentUserId={user.backend_id} />
+                <AdminUsers currentUserId={user.id} />
               </div>
             }
           />
@@ -133,22 +129,6 @@ function AdminDashboard({ user, onUserChange, onLogout }: AdminDashboardProps) {
             element={
               <div className="page">
                 <AdminRooms />
-              </div>
-            }
-          />
-          <Route
-            path="audit"
-            element={
-              <div className="page">
-                <AdminAuditLogs />
-              </div>
-            }
-          />
-          <Route
-            path="helpdesk"
-            element={
-              <div className="page">
-                <AdminHelpdesk />
               </div>
             }
           />

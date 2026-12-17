@@ -174,21 +174,6 @@
   text-align: left;
   color: #1f2328;
 }
-
-.dmanage-action:last-child {
-  margin-left: 3%;
-}
-
-.dmanage-action.primary {
-  border-color: #7f56d9;
-  background-color: #7f56d9;
-  color: #ffffff;
-}
-
-.dmanage-action.primary:hover {
-  background-color: #6941c6;
-}
-
 .dmanage-action-icon {
   display: inline-block;
   vertical-align: middle;

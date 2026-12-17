@@ -1,11 +1,10 @@
 import { useEffect, useState } from "react";
 import "./AdminHome.css";
 import Icon from "../Shared_components/Icon";
-import { getAuditEvents, getUsers } from "../../academicApi";
 import { AdminStats, getAdminStats } from "../../backendAcademic";
 import { errorText } from "../../backendApi";
-import { AuditEvent, User } from "../../types";
-import { greetingText, firstName, timeAgo } from "../../format";
+import { User } from "../../types";
+import { greetingText, firstName } from "../../format";
 
 type AdminHomeProps = {
   user: User;
@@ -24,9 +23,6 @@ const barColors = ["#7f56d9", "#d6bbfb", "#ebe9fe"];
 
 function AdminHome({ user, onNavigate }: AdminHomeProps) {
   const [stats, setStats] = useState<AdminStats | null>(null);
-  // Audit logs are not in the backend yet, so "Recent activity" still uses the mock data.
-  const [users, setUsers] = useState<User[]>([]);
-  const [events, setEvents] = useState<AuditEvent[]>([]);
   const [error, setError] = useState("");
 
   useEffect(() => {
@@ -35,12 +31,6 @@ function AdminHome({ user, onNavigate }: AdminHomeProps) {
         setStats(await getAdminStats());
       } catch (err) {
         setError(errorText(err));
-      }
-      try {
-        setUsers(await getUsers());
-        setEvents(await getAuditEvents());
-      } catch (err) {
-        setEvents([]);
       }
     }
     loadData();
@@ -73,12 +63,11 @@ function AdminHome({ user, onNavigate }: AdminHomeProps) {
     });
     cards.push({
       label: "Waiting for you",
-      value: stats.pendingRegistrations + stats.openTickets,
+      value: stats.pendingRegistrations,
       delta: stats.rooms + " rooms configured",
       icon: "check",
       breakdown: [
         { label: "Registrations", value: stats.pendingRegistrations },
-        { label: "Open tickets", value: stats.openTickets },
       ],
     });
   }
@@ -114,7 +103,7 @@ function AdminHome({ user, onNavigate }: AdminHomeProps) {
     },
     {
       title: "Add New Room Profile",
-      desc: "Register a room with its location and Wi-Fi network for attendance.",
+      desc: "Register a room with its location, capacity and network.",
       icon: "wifi",
       badge: "door",
       meta: stats !== null ? stats.rooms + " rooms configured" : "",
@@ -122,17 +111,6 @@ function AdminHome({ user, onNavigate }: AdminHomeProps) {
       page: "rooms",
     },
   ];
-
-  function getActorName(actorId: number) {
-    if (actorId === user.id) {
-      return "You";
-    }
-    const actor = users.find((item) => item.id === actorId);
-    if (actor === undefined) {
-      return "System";
-    }
-    return actor.name;
-  }
 
   return (
     <div>
@@ -217,24 +195,6 @@ function AdminHome({ user, onNavigate }: AdminHomeProps) {
             </button>
           ))}
         </div>
-      </section>
-
-      <section className="home-section">
-        <h2 className="home-activity-title">Recent admin activity</h2>
-        <ul className="card home-activity">
-          {events.slice(0, 4).map((event) => (
-            <li key={event.id} className="home-activity-row">
-              <span className="home-activity-dot" />
-              <b>{getActorName(event.actor_user_id)}</b>{" "}
-              <span className="home-activity-what">
-                {event.action.toLowerCase()} · {event.target_label}
-              </span>
-              <span className="home-activity-when">
-                {timeAgo(event.created_at)}
-              </span>
-            </li>
-          ))}
-        </ul>
       </section>
     </div>
   );

@@ -206,7 +206,7 @@
   margin-top: 28px;
   border: 1px solid #efefed;
   border-radius: 8px;
-  overflow: hidden;
+  overflow-x: auto;
 }
 
 .sched-head {
@@ -225,12 +225,15 @@
 
 .sched-day-head {
   display: inline-block;
-  width: 18%;
+  width: auto;
   padding: 10px 12px;
 }
 
+.sched-head,
 .sched-body {
-  height: 576px;
+  display: grid;
+  grid-template-columns: 70px repeat(7, minmax(104px, 1fr));
+  min-width: 798px;
 }
 
 .sched-hour {
@@ -244,8 +247,8 @@
   position: relative;
   display: inline-block;
   vertical-align: top;
-  width: 18%;
-  height: 576px;
+  width: auto;
+
   border-left: 1px solid #efefed;
 }
 

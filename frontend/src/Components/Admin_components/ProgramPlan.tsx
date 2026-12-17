@@ -88,8 +88,8 @@ function ProgramPlan({ program, onClose, onChanged }: ProgramPlanProps) {
         <p className="page-eyebrow">{program.code}</p>
         <h2 className="modal-title">Study plan · {program.name}</h2>
         <p className="section-desc">
-          Students of this program can register only for these courses, in
-          their level and term.
+          Students of this program can register only for these courses, in their
+          level and term.
         </p>
         <button className="modal-close" onClick={onClose}>
           <Icon name="x" />
@@ -149,7 +149,7 @@ function ProgramPlan({ program, onClose, onChanged }: ProgramPlanProps) {
         </div>
 
         <div className="table-wrap plan-table">
-          <table className="table">
+          <table className="table responsive-table">
             <thead>
               <tr>
                 <th>Level</th>
@@ -161,9 +161,13 @@ function ProgramPlan({ program, onClose, onChanged }: ProgramPlanProps) {
             <tbody>
               {sorted.map((item) => (
                 <tr key={item.planCourseId}>
-                  <td className="muted">{item.level}</td>
-                  <td className="muted">{termNames[item.termType]}</td>
-                  <td>
+                  <td data-label="Level" className="muted">
+                    {item.level}
+                  </td>
+                  <td data-label="Term" className="muted">
+                    {termNames[item.termType]}
+                  </td>
+                  <td data-label="Course">
                     <b>{item.course.courseCode}</b> {item.course.title}
                   </td>
                   <td>
